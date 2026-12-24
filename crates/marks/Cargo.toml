@@ -1,0 +1,12 @@
+[package]
+name = "marks"
+version = "0.1.0"
+edition = "2024"
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+png = "0.18"
+seen = { path = "../seen" }
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
+ttf-parser = "0.25"

@@ -1,0 +1,11 @@
+{
+  "crop": { "height": 623.5, "width": 1310, "x": 0, "y": 136.5 },
+  "front": "Browser",
+  "picture": { "height": 1247, "width": 2620 },
+  "regions": [
+    { "height": 240, "number": 1, "text": "The price is missing.\nAnd a \"quote\".", "width": 400, "x": 200, "y": 321 },
+    { "height": 81, "number": 2, "text": "", "width": 100, "x": 2200, "y": 521 }
+  ],
+  "screen": { "height": 1000, "scale": 2, "width": 1500 },
+  "taken_at": "2026-12-23T17:08:00Z"
+}

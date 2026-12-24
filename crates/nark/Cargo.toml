@@ -1,0 +1,26 @@
+[package]
+name = "nark"
+version = "0.1.0"
+edition = "2024"
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+flow = { path = "../flow" }
+agents = { path = "../agents" }
+marks = { path = "../marks" }
+seen = { path = "../seen" }
+block2 = "0.6"
+serde_json = "1"
+objc2 = "0.6"
+dispatch2 = { version = "0.3", default-features = false, features = ["std"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "objc2", "CFCGTypes", "CFArray", "CFAttributedString", "CFData", "CFDictionary", "CFNumber", "CFString"] }
+objc2-core-text = { version = "0.3", default-features = false, features = ["std", "objc2-core-graphics", "CTFont", "CTFontDescriptor", "CTFontManager", "CTLine", "CTRun", "CTStringAttributes", "CTTypesetter"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSArray", "NSAttributedString", "NSBundle", "NSData", "NSDate", "NSISO8601DateFormatter", "NSFormatter", "NSTimeZone", "NSTimer", "NSDictionary", "NSError", "NSEnumerator", "NSGeometry", "NSNotification", "NSObject", "NSRange", "NSRunLoop", "NSString", "NSUndoManager", "NSValue"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "objc2", "CGBitmapContext", "CGColor", "CGColorSpace", "CGContext", "CGDirectDisplay", "CGEventSource", "CGEventTypes", "CGImage", "CGRemoteOperation", "CGWindow"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "libc", "objc2-core-foundation", "objc2-core-graphics", "NSAccessibility", "NSAppearance", "NSApplication", "NSAttributedString", "NSBezierPath", "NSBitmapImageRep", "NSButton", "NSCell", "NSColor", "NSColorSpace", "NSControl", "NSCursor", "NSEvent", "NSFont", "NSFontDescriptor", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSLayoutConstraint", "NSMenu", "NSMenuItem", "NSPanel", "NSParagraphStyle", "NSPasteboard", "NSPasteboardItem", "NSPopover", "NSResponder", "NSRunningApplication", "NSScreen", "NSSound", "NSStackView", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSStringDrawing", "NSText", "NSTextField", "NSTextInputClient", "NSTextInputContext", "NSTextStorage", "NSTextView", "NSTrackingArea", "NSUserInterfaceLayout", "NSView", "NSViewController", "NSWindow", "NSWorkspace"] }
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+dbg_macro = "deny"
+todo = "deny"

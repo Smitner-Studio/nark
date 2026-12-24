@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>studio.smitner.nark</string>
+	<key>CFBundleName</key>
+	<string>Nark</string>
+	<key>CFBundleDisplayName</key>
+	<string>Nark</string>
+	<key>CFBundleExecutable</key>
+	<string>nark</string>
+	<key>CFBundleIconFile</key>
+	<string>nark</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.productivity</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>Nark takes a picture of the screen when you press its key. Nark sends nothing over the network.</string>
+</dict>
+</plist>

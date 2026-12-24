@@ -1,0 +1,54 @@
+version: "3"
+
+tasks:
+  setup:
+    desc: "macOS: build Nark, sign it, put it into /Applications and open it - task setup"
+    platforms: [darwin]
+    cmds:
+      - '"{{.ROOT_DIR}}/scripts/setup.sh"'
+
+  test:
+    desc: "macOS: run every test, and draw the marks into target/proof to look at - task test"
+    platforms: [darwin]
+    cmds:
+      - '"{{.ROOT_DIR}}/scripts/build.sh" test --locked --workspace'
+      - '"{{.ROOT_DIR}}/scripts/build.sh" run --locked -p marks --example proof -- "{{.ROOT_DIR}}/target/proof"'
+
+  selftest:
+    desc: "macOS: work the built app from inside, without a window, and draw what it shows into target/selftest; builds nothing - task selftest"
+    platforms: [darwin]
+    preconditions:
+      - sh: test -x "{{.ROOT_DIR}}/target/debug/nark"
+        msg: "Nark is not built yet: {{.ROOT_DIR}}/scripts/build.sh"
+    cmds:
+      - '"{{.ROOT_DIR}}/target/debug/nark" --selftest "{{.ROOT_DIR}}/crates/nark/test/page.png" "{{.ROOT_DIR}}/target/selftest"'
+
+  clean:
+    desc: "macOS: follow the README in a fresh clone with an empty home and run every test; opens nothing - task clean"
+    platforms: [darwin]
+    cmds:
+      - '"{{.ROOT_DIR}}/scripts/clean.sh"'
+
+  install:
+    desc: "macOS: put the version that waits in target/ into /Applications and open it; keeps the version before, and changes nothing while Nark is up or a letter is on its way; builds nothing - task install"
+    platforms: [darwin]
+    preconditions:
+      - sh: test -d "{{.ROOT_DIR}}/target/Nark.ready"
+        msg: "Nark is not built yet: {{.ROOT_DIR}}/scripts/build.sh, then {{.ROOT_DIR}}/scripts/bundle.sh"
+    cmds:
+      - '"{{.ROOT_DIR}}/scripts/install.sh"'
+
+  play:
+    desc: "macOS: open Nark from /Applications; builds nothing - task play"
+    platforms: [darwin]
+    preconditions:
+      - sh: test -d /Applications/Nark.app
+        msg: "Nark is not installed yet: task -d {{.ROOT_DIR}} setup"
+    cmds:
+      - open /Applications/Nark.app
+
+  cert:
+    desc: "macOS: make a lasting certificate for Nark, so that macOS keeps its permission from build to build, then sign the version in target/ with it and install it; asks for your password twice - task cert"
+    platforms: [darwin]
+    cmds:
+      - '"{{.ROOT_DIR}}/scripts/cert.sh"'
