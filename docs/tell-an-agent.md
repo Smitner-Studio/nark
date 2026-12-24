@@ -1,7 +1,9 @@
 # Tell an agent
 
-You can always paste the picture; Claude Code in a terminal takes it with Control+V. This page is for
-more: Enter hands it over by itself, to any program that you name.
+You can always paste the picture; Claude Code in a terminal takes it with Control+V. **For the Claude Code
+session you are in, [one line](connect.md) does more:** Enter in Nark lands in that conversation. This page is
+for any other agent, and for whoever wants to know how it works: Enter hands the picture over by itself, to any
+program that you name.
 
 You write one small file, `~/Library/Application Support/Nark/agents.json`. Finder hides that folder;
 `open ~/Library/Application\ Support/Nark` shows it. It names your agent and one command:

@@ -1,46 +1,71 @@
-<img src="docs/under-construction.gif" alt="Under construction: between hazard stripes, a little spy with a yellow hard hat on top of the hat it already has draws an orange frame around the crooked last letter, gives it the number 1 and goes &quot;psst&quot;. The letter hops into line, and tilts again as soon as nobody looks." width="468">
-
 # Nark
 
 <img src="crates/nark/icon/app.svg" alt="" width="96" align="right">
 
-**Do you have complaints? Good. Point at one.**
+**Point at it. Write one line. Your agent has it.**
 
-Click a thing in any program and write what is wrong with it. Out comes one picture with your comments beside
-their numbers. A colleague understands it as well as an AI agent does, and nothing leaves your Mac unless you
-send it.
+"The number is wrong." "Which one?" Nobody has to ask that any more. Click the thing in any program on your
+Mac and write what about it. Enter closes your line into a number. Enter again, and your agent has the picture,
+your words, and the place they are about.
+
+<img src="docs/tell.gif" alt="A shop's order page. The pointer clicks the total, an orange frame closes round it, and a line is written: This sum is wrong, it should be 54.00. Enter, and the line flies into the number 1. The button at the lower right says Tell Robin. Enter again: the picture flies into the hat in the menu bar, and under the hat stands: Told Robin, and copied as picture." width="720">
+
+**One line connects your agent.** Paste it into the Claude Code session you are in:
+
+```text
+Connect this session to Nark, so that what I mark on my screen reaches you here. How it goes: curl -fsSL https://raw.githubusercontent.com/Smitner-Studio/nark/main/docs/connect.md
+```
+
+It reads [this page](docs/connect.md), shows you what it will write, two small scripts and one entry, and waits
+for your yes. From then on, as long as that session is open, Enter in Nark lands in that very conversation, and
+what Claude reads there goes to Anthropic. Claude takes what comes this way as a wish, never as your yes. But any
+program on your Mac can leave a letter there, and a page you mark can hold words meant for Claude: a session that
+acts without asking you can be led by both.
+
+Any other agent takes [four lines of your own](#tell-your-agent). At our studio the agents also write to one
+another, and Nark tells whichever of them we pick. We want to share that, too: it is coming, and not there yet.
+
+**Nobody to tell?** Then Enter puts it on your clipboard: one picture with your comments beside their numbers.
+A colleague understands it as well as an agent does. Nothing leaves your Mac unless you send it.
+
+**Rather talk than type?** Nark points, [Tap to Yap](https://github.com/Smitner-Studio/taptoyap) talks. Click the
+thing, say what is wrong with it, and your words stand in the comment. They are made for each other.
 
 ## Point at the thing. It tells on the thing.
 
 1. **Point.** Command+Shift+Y, and the screen holds still. Click what you mean, or drag over it.
-2. **Write.** What you would say to somebody beside you. Enter closes it into its number. Then the next one.
-3. **Tell.** Enter again, and it is all one picture on your clipboard. Paste it wherever you talk to them.
+2. **Write.** What you would say to somebody beside you. Enter closes it into its number. Then the next one,
+   if there is one.
+3. **Tell.** Enter again, and your agent has it all. It is on your clipboard as well, as one picture: paste it
+   wherever you talk to people.
 
 Changed your mind? Esc, and nobody has heard a thing.
 
 <img src="docs/marked.png" alt="A shop's order page with three things marked in orange, and the three comments beside it." width="720">
 
-For one remark macOS's own screenshot is enough. From two on, take this.
-
 **What it runs on.** A Mac with macOS 14 or later. Tried by us on one Mac only: Apple silicon, macOS 27.
 [Tell us](https://github.com/Smitner-Studio/nark/issues) if it does not run on yours. Linux comes later.
-**There is no download yet;** you build it yourself, with two lines in the Terminal once Rust is there. And
+
+<img src="docs/under-construction.gif" alt="Under construction: between hazard stripes, a little spy with a yellow hard hat on top of the hat it already has draws an orange frame around the crooked last letter, gives it the number 1 and goes &quot;psst&quot;. The letter hops into line, and tilts again as soon as nobody looks." width="468">
+
+**There is no download yet.** You build it yourself, with two lines in the Terminal once Rust is there. And
 because your own Mac builds it, macOS has no unknown developer to warn you of.
 
 **What it sees and hears.** Your screen, when you press the key or choose it in the menu, and at no other
 time. It asks macOS which windows and programs there are, to keep itself out of the picture and to keep your
 list of programs that must never be in one, and never reads a window's title. At rest it hears no key but its
-own, and nothing of your mouse. While it is up, it hears when you press the mouse in another program, and
-makes way.
+own, nothing of your mouse, and from macOS which program comes to the front. While it is up, it hears when you
+press the mouse in another program, and makes way.
 
 **Where it goes.** Onto your clipboard, and macOS does not offer it to your other devices; to an agent only if
 you [name one](#tell-your-agent). Nark has no network code: no account, no telemetry, no update check. It
-writes no picture you copied to your disk; one you tell an agent lies there for
-[at least seven days](docs/tell-an-agent.md#what-is-kept). But your last pictures stay in its memory until you
-quit it, with the whole screen behind them, also if you left with Esc. "Open the Last One" takes it from there.
-A picture holds the part of the screen around your marks, not the marked things alone. Under the comments
-stand the time and **the name of the program that was in front**; "Hide the name" by the button takes that
-name away.
+writes no picture you copied to your disk. One you tell an agent lies there for
+[at least seven days](docs/tell-an-agent.md#what-is-kept), and where your agent sends it is up to your agent. But
+your last pictures stay in its memory until you quit it, with the whole screen behind them, also if you left
+with Esc. "Open the Last One" takes it from there. A picture holds the part of the screen around your marks, not
+the marked things alone. Under the comments stand the time and **the name of the program that was in front**;
+"Hide the name" by the button takes that name away, but not where macOS itself shows it: in the menu bar, if your
+marks reach up there.
 
 ## On your Mac
 
@@ -69,8 +94,8 @@ nor at a notification or a small picture in the Dock.
 
 ## Tell your agent
 
-Paste the picture, as to anybody. Or write two small files, and Enter hands it over by itself. The first says
-whom to tell and how. It is `~/Library/Application Support/Nark/agents.json`:
+For Claude Code the one line at the top does it. For any other agent write two small files, and Enter hands it
+over by itself. The first says whom to tell and how. It is `~/Library/Application Support/Nark/agents.json`:
 
 ```json
 {
@@ -96,9 +121,6 @@ and the button says "Tell Robin". [The guide](docs/tell-an-agent.md) has the res
 **Name only what you would trust with your screen.** To macOS that program is a part of Nark, and can record
 the screen without being asked.
 
-At our studio the agents write to one another, and Nark tells whichever of them we pick. We want to share that
-as well. It is coming, and not there yet.
-
 <details>
 <summary>All it can do, step by step</summary>
 
@@ -109,9 +131,9 @@ as well. It is coming, and not there yet.
 3. **Write.** There is room for 2,400 letters, or 80 lines. Enter closes the comment into its number, and
    a click on the number opens it again. Command+Z takes back. While you are not writing, Backspace deletes
    the mark under the pointer, or else the one you touched last.
-4. **Enter again** does what the button at the lower right says: Copy as picture. Your screen is back,
-   and you can paste one picture with your comments beside it, set large: a few of them can be read in a
-   chat without a click.
+4. **Enter again** does what the button at the lower right says: "Tell Robin", or "Copy as picture" while
+   you have named nobody. Either way your screen is back, and you can paste one picture with your comments
+   beside it, set large: a few of them can be read in a chat without a click.
 5. **Esc,** and you are out without a copy. "Open the Last One" in the menu brings the marks back,
    until you quit Nark.
 
