@@ -34,10 +34,13 @@ own, and nothing of your mouse. While it is up, it hears when you press the mous
 makes way.
 
 **Where it goes.** Onto your clipboard, and macOS does not offer it to your other devices; to an agent only if
-you [name one](#tell-your-agent). Nark has no network code: no account, no telemetry, no update check. A
-picture you copied is not kept. It holds the part of the screen around your marks, not the marked things
-alone. Under the comments stand the time and **the name of the program that was in
-front**; "Hide the name" by the button takes that name away.
+you [name one](#tell-your-agent). Nark has no network code: no account, no telemetry, no update check. It
+writes no picture you copied to your disk; one you tell an agent lies there for
+[at least seven days](docs/tell-an-agent.md#what-is-kept). But your last pictures stay in its memory until you
+quit it, with the whole screen behind them, also if you left with Esc. "Open the Last One" takes it from there.
+A picture holds the part of the screen around your marks, not the marked things alone. Under the comments
+stand the time and **the name of the program that was in front**; "Hide the name" by the button takes that
+name away.
 
 ## On your Mac
 
@@ -54,7 +57,9 @@ That builds Nark, puts it into `/Applications` and opens it. It went well if a l
 Settings, and press "Quit and open again". Its window then says "Nark is ready".
 
 It lives in the menu bar and does not start at login; add it to your login items if you want that. macOS asks
-for one permission, to record the screen: without it no app can take a picture of other windows.
+for one permission, to record the screen: without it no app can take a picture of other windows. Nark lends it
+to every command you name in `agents.json`, and to whatever that starts; and any program that runs as you can
+write into that file, and so see your screen as well.
 [How to update, and how to remove it](docs/updates.md).
 
 **Programs that must never be in a picture**, like a password manager, go on a list: "Never with
