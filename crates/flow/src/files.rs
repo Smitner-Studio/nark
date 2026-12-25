@@ -145,13 +145,9 @@ impl Memory {
         let all: Value = serde_json::from_str(text).unwrap_or_default();
         let word = |key: &str| Some(all.get("last")?.get(key)?.as_str()?.to_owned());
         let place = |entry: &str| targets.iter().position(|target| target.fingerprint() == entry);
-        let entry = match word("entry") {
-            // Not by its place: a changed file may have somebody else of that name there.
-            Some(entry) => place(&entry).map_or(Entry::Gone(entry), Entry::At),
-            // From when the file held one entry only.
-            None if targets.len() == 1 => Entry::At(0),
-            None => Entry::Gone(String::new()),
-        };
+        // Not by its place: a changed file may have somebody else of that name there.
+        let entry = word("entry").unwrap_or_default();
+        let entry = place(&entry).map_or(Entry::Gone(entry), Entry::At);
         let known = |entry| Some(Known { name: word("name")?, reference: word("ref")?, entry });
         Memory(known(entry))
     }

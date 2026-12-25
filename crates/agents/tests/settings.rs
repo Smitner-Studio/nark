@@ -1,6 +1,6 @@
 //! The settings file in all the shapes it may have, and one agent with one command.
 
-use agents::{Answer, Attachment, Letter, Person, Target, ask, read, send};
+use agents::{Answer, Attachment, Letter, Person, Target, ask, opened, read, send};
 use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -27,6 +27,7 @@ fn a_mailbox_is_read() {
         ask: words(&[&program[..], &["who", "-json"]].concat()),
         agent: None,
         send: words(&[&program[..], &["send", "-to", "{to}", "-"]].concat()),
+        opened: vec![],
         here: words(&["my-mac"]),
         leave_out: words(&["night*"]),
         first: Some("front-desk".into()),
@@ -70,7 +71,40 @@ fn the_examples_in_the_docs_are_in_order() {
         .map(|rest| agents::read(rest.split("```").next().unwrap()).unwrap())
         .map(|targets| targets.iter().map(|target| target.ask.is_empty()).collect::<Vec<_>>())
         .collect();
-    assert_eq!(read, [vec![true], vec![true], vec![true, true], vec![false]], "as the text says");
+    let alone = || vec![true];
+    let wanted = [alone(), alone(), alone(), vec![true, true], vec![false]];
+    assert_eq!(read, wanted, "as the text says");
+}
+
+#[test]
+fn nobody_is_offered_whose_name_reads_otherwise_than_it_is() {
+    let list = r#"[{"name":"anna","ref":"a1","host":"mac"},{"name":"an\u200bna","ref":"b2","host":"mac"},
+        {"name":"-rf","ref":"c3","host":"mac"},{"name":"robin\nrobin","ref":"d4","host":"mac"},
+        {"name":"robin","ref":"\u202ee5","host":"mac"},{"name":"Ada 👩\u200d💻","ref":"f6","host":"mac"},
+        {"name":"LONG","ref":"g7","host":"mac"}]"#;
+    let list = list.replace("LONG", &"long".repeat(26));
+    let folder = std::env::temp_dir().join(format!("nark-names-{}", std::process::id()));
+    std::fs::write(&folder, list).unwrap();
+    let file = folder.display();
+    let text = format!(r#"{{"ask":["/bin/cat","{file}"],"send":["/bin/cat","{{to}}"]}}"#);
+    let people = agents::ask(&agents::read(&text).unwrap()[0]).unwrap();
+    std::fs::remove_file(&folder).unwrap();
+    let names: Vec<_> = people.iter().map(|person| person.address()).collect();
+    assert_eq!(names, ["Ada 👩\u{200d}💻 [f6]", "anna [a1]"]);
+}
+
+#[test]
+fn an_agent_that_connects_itself_writes_what_is_understood() {
+    let doc = include_str!("../../../docs/connect.md");
+    let entry = doc.split("```json\n").nth(1).unwrap().split("```").next().unwrap();
+    let [target] = &agents::read(entry).unwrap()[..] else { panic!("one entry") };
+    assert_eq!(target.agent.as_deref(), Some("Claude"));
+    assert!(target.wants("picture.png") && target.opened.len() == 3);
+    // Beside a Claude that is there already, by the name the page gives it, and first on the button.
+    let here = entry.replace("\"Claude\"", "\"Claude here\"");
+    let both = agents::read(&format!("[{here}, {entry}]")).unwrap();
+    assert_eq!(both[0].first.as_deref(), Some("Claude here"));
+    assert!(agents::read(&format!("[{entry}, {entry}]")).is_err(), "why the page says so");
 }
 
 #[test]
@@ -113,6 +147,57 @@ fn a_failure_is_told_though_something_runs_on() {
     let robin = ask(&target).unwrap().remove(0);
     let letter = Letter { text: "Look.\n".into(), attachments: vec![] };
     assert_eq!(send(&target, &robin, &letter), Answer::Refused("claude is not found".into()));
+}
+
+#[test]
+fn a_letter_is_asked_for_by_the_number_it_was_given() {
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("read here");
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir_all(&folder).unwrap();
+    let place = folder.display();
+    let entry = |says: &str| {
+        let script = format!("printf -- {says:?}");
+        let text = format!(
+            r#"{{"agent":"Robin","send":["/bin/sh","-c",{script:?}],"opened":["/bin/test","-e","{place}/{{letter}}"]}}"#
+        );
+        read(&text).unwrap().remove(0)
+    };
+    let letter = Letter { text: "Look.\n".into(), attachments: vec![] };
+    let told = |target: &Target| send(target, &ask(target).unwrap()[0], &letter);
+
+    let robin = entry("it lies there\\n20261224-1952.a_b:c\\n");
+    let number = "20261224-1952.a_b:c";
+    assert_eq!(told(&robin), Answer::TakenAs(number.into()));
+    assert_eq!(opened(&robin, number), Some(false));
+    fs::write(folder.join(number), "").unwrap();
+    assert_eq!(opened(&robin, number), Some(true));
+
+    let long = "a".repeat(129);
+    for no_number in ["", "two words", "-e", "../up", "a/b", ".hidden", "a\\n\\n", "ä1", &long] {
+        assert_eq!(told(&entry(no_number)), Answer::Taken, "{no_number:?}");
+    }
+    let nobody =
+        Target { opened: vec!["/no/such/program".into(), "{letter}".into()], ..robin.clone() };
+    assert_eq!(opened(&nobody, number), None);
+    let unsure = ["/bin/sh", "-c", "exit 3", "{letter}"].map(String::from).to_vec();
+    assert_eq!(opened(&Target { opened: unsure, ..robin.clone() }, number), None);
+    let without = Target { opened: Vec::new(), ..robin };
+    assert_eq!(told(&without), Answer::Taken, "nobody would ask for it");
+    let nameless = r#"{"agent":"Robin","send":["/bin/cat"],"opened":["/bin/test","-e","/tmp"]}"#;
+    assert_eq!(read(nameless).unwrap_err(), "opened names no {letter}");
+}
+
+#[test]
+fn a_command_that_finds_no_way_may_have_been_kept_in() {
+    let script = "echo 'ssh: connect to host studio port 22: No route to host' >&2; exit 255";
+    let text = format!(r#"{{"agent":"Robin","send":["/bin/sh","-c",{script:?}]}}"#);
+    let target = read(&text).unwrap().remove(0);
+    let robin = ask(&target).unwrap().remove(0);
+    let letter = Letter { text: "Look.\n".into(), attachments: vec![] };
+    let why = "ssh: connect to host studio port 22: No route to host".to_owned();
+    let elsewhere = Answer::Refused(why.clone());
+    let wanted = if cfg!(target_os = "macos") { Answer::KeptIn(why) } else { elsewhere };
+    assert_eq!(send(&target, &robin, &letter), wanted);
 }
 
 #[test]

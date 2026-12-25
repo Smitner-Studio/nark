@@ -97,7 +97,7 @@ fn pixels(image: &Image, frame: Frame, crop: Rect) -> Option<Picture> {
     drop(context);
     let rows = (y.floor() as usize).min(height)..((y + h).ceil() as usize).min(height);
     // A screen has no holes: what the fourth byte holds here says nothing.
-    for pixel in rgba[rows.start * width * 4..rows.end * width * 4].chunks_exact_mut(4) {
+    for pixel in rgba[rows.start * width * 4..rows.end * width * 4].as_chunks_mut::<4>().0 {
         pixel[3] = 255;
     }
     Picture::new(frame.width_px, frame.height_px, frame.scale, rgba)

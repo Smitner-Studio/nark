@@ -5,6 +5,9 @@ use std::cell::Cell;
 use std::ffi::c_void;
 use std::ptr::null_mut;
 
+/// The key as a person reads it, wherever it is named.
+pub const NAME: &str = "Command+Shift+Y";
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct EventTypeSpec {
@@ -21,9 +24,11 @@ struct EventHotKeyId {
 
 type Handler = extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i32;
 
-#[link(name = "Carbon", kind = "framework")]
 #[link(name = "CoreServices", kind = "framework")]
+unsafe extern "C" {}
 #[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {}
+#[link(name = "Carbon", kind = "framework")]
 unsafe extern "C" {
     fn GetApplicationEventTarget() -> *mut c_void;
     fn InstallEventHandler(

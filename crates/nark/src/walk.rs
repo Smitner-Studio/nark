@@ -83,7 +83,8 @@ impl Patchwork {
 /// The box in points around all that differs by more than `shade`.
 fn difference(a: &[u8], b: &[u8], wide: usize, shade: u8) -> Option<Rect> {
     let mut found: Option<(usize, usize, usize, usize)> = None;
-    for (i, (a, b)) in a.chunks_exact(4).zip(b.chunks_exact(4)).enumerate() {
+    let (a, b) = (a.as_chunks::<4>().0, b.as_chunks::<4>().0);
+    for (i, (a, b)) in a.iter().zip(b).enumerate() {
         if a != b && a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > shade) {
             let (x, y) = (i % wide, i / wide);
             found = Some(
@@ -172,7 +173,7 @@ impl Walk {
             // SAFETY: the bitmap has just this many pixels, of four bytes each.
             let all =
                 unsafe { std::slice::from_raw_parts_mut(rep.bitmapData(), size.0 * size.1 * 4) };
-            all.chunks_exact_mut(4).for_each(|px| px.copy_from_slice(&[255, 0, 160, 255]));
+            all.as_chunks_mut::<4>().0.fill([255, 0, 160, 255]);
             for (i, cut) in cuts.iter().enumerate() {
                 let (x, y) = ((i % SHEET.0) * (wide + GAP), (i / SHEET.0) * (high + GAP));
                 for (row, bytes) in cut.chunks_exact(wide * 4).enumerate() {
@@ -249,7 +250,7 @@ pub fn walk(hand: &Hand, out: &Path) -> Result<usize, String> {
     let off = point(100.0, 900.0);
     feed(Input::Hover(Some(off)));
     let tag = |n: usize| {
-        let tags = bench(|b| b.flow.view().tags);
+        let tags = bench(|b| b.flow().view().tags);
         tags.iter().find(|tag| tag.number == n).map(|tag| tag.place).ok_or("no such number")
     };
     for round in 0..2 {

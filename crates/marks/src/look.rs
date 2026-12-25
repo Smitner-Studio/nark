@@ -40,11 +40,21 @@ pub const NUMBER_INSIDE_FROM: f32 = 60.0;
 
 /// The column in the picture that goes out.
 pub mod sent {
-    pub const WIDTH: f32 = 340.0;
-    /// A chat shows a picture small. So the column grows with the picture beside it: it is as it
-    /// stands here beside one of this width in points, and never more than so much larger.
-    pub const BESIDE: f32 = 440.0;
-    pub const LARGEST: f32 = 2.6;
+    /// The box, wide and high, in which a chat shows a picture, in the pixels of its page. It is
+    /// that of Discord as we know it; Discord writes it down nowhere.
+    pub const CHAT: (f32, f32) = (550.0, 350.0);
+    /// The letters of a comment in that box, where there is room for them.
+    pub const READABLE: f32 = 12.0;
+    /// How large the picture stays, for the letters' sake, of what it would be there alone. Only a
+    /// small one beside more than about 700 letters gets smaller: the column is then too high.
+    pub const KEEPS: f32 = 2.0 / 3.0;
+    /// About 20 letters. A column of shorter lines reads like a ribbon.
+    pub const SHORTEST_LINE: f32 = 154.0;
+    /// Longer lines are hard to read when the picture is opened.
+    pub const WIDEST: f32 = 640.0;
+    /// About 27 letters. A longer word, like an address, does not make the column wide but is
+    /// broken.
+    pub const LONGEST_WORD: f32 = 234.0;
     pub const SIDE: f32 = 32.0;
     pub const TOP: f32 = 24.0;
     pub const SIGN: f32 = 28.0;

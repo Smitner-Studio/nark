@@ -18,6 +18,9 @@ pub struct Target {
     /// for the exact row that was picked, and `{picture.png}` for the path of the attachment with
     /// that name.
     pub send: Vec<String>,
+    /// The program and its arguments that say whether a letter was opened: 0 is yes, 1 is not yet, and
+    /// anything else that nobody could look. `{letter}` stands for the last line that `send` printed.
+    pub opened: Vec<String>,
     /// The machines, by the list's names, on which a file kept here can be opened.
     pub here: Vec<String>,
     /// Names that are not offered; one that ends in `*` stands for all that begin so.
@@ -71,6 +74,7 @@ impl Target {
             place,
             ask: list("ask")?,
             send: list("send")?,
+            opened: list("opened")?,
             here: list("here")?,
             leave_out: list("leave_out")?,
             first: name("first").or_else(|| agent.clone()),
@@ -79,6 +83,10 @@ impl Target {
                 .filter_map(|(name, shown)| Some((name.clone(), shown.as_str()?.to_owned())))
                 .collect(),
         };
+        let names_it = target.opened.iter().skip(1).any(|word| word.contains("{letter}"));
+        if !target.opened.is_empty() && !names_it {
+            return Err("opened names no {letter}".into());
+        }
         if target.ask.is_empty() {
             if target.agent.is_none() {
                 return Err("it names no agent".into());

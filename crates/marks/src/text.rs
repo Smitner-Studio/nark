@@ -69,22 +69,24 @@ pub(crate) fn line_width(line: &str, size: f32, weight: Weight) -> f32 {
 
 /// Breaks between words, inside a word only when it is longer than a line.
 pub(crate) fn wrap(text: &str, size: f32, width: f32) -> Vec<String> {
-    let line_width = |line: &str, size: f32| line_width(line, size, Weight::Regular);
+    let advance = |c: char| advance(&REGULAR, c) * size;
     let mut lines = Vec::new();
     for paragraph in text.trim_end().lines() {
-        let mut line = String::new();
+        let (mut line, mut used) = (String::new(), 0.0);
         for word in paragraph.split_inclusive(char::is_whitespace) {
-            if !line.is_empty() && line_width(&(line.clone() + word.trim_end()), size) > width {
+            let whole: f32 = word.trim_end().chars().map(advance).sum();
+            if !line.is_empty() && used + whole > width {
                 lines.push(std::mem::take(&mut line));
+                used = 0.0;
             }
             for c in word.chars() {
-                if !c.is_whitespace()
-                    && !line.is_empty()
-                    && line_width(&line, size) + advance(&REGULAR, c) * size > width
-                {
+                let wide = advance(c);
+                if !c.is_whitespace() && !line.is_empty() && used + wide > width {
                     lines.push(std::mem::take(&mut line));
+                    used = 0.0;
                 }
                 line.push(c);
+                used += wide;
             }
         }
         lines.push(line);

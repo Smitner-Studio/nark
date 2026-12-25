@@ -25,22 +25,59 @@ struct Page {
 }
 
 pub fn shop(scale: f32) -> Picture {
-    let size = IntSize::from_wh((WIDTH * scale) as u32, (HEIGHT * scale) as u32).unwrap();
-    let mut pixmap = Pixmap::new(size.width(), size.height()).unwrap();
-    pixmap.fill(Color::from_rgba8(0xE9, 0xED, 0xED, 255));
-    let face = |bytes| Face::parse(bytes, 0).unwrap();
-    let mut page = Page {
-        pixmap,
-        scale,
-        regular: face(include_bytes!("../../font/worksans-400.ttf")),
-        bold: face(include_bytes!("../../font/worksans-700.ttf")),
-    };
+    let mut page = Page::new(WIDTH, HEIGHT, scale);
     page.order();
     page.delivery();
-    Picture::new(size.width(), size.height(), scale, page.pixmap.take()).unwrap()
+    page.done()
+}
+
+/// The page of crates/nark/src/film.rs. All of it stands where the film looks, and large.
+pub fn film(scale: f32) -> Picture {
+    let mut page = Page::new(1600.0, 1000.0, scale);
+    page.basket();
+    page.done()
 }
 
 impl Page {
+    fn new(width: f32, height: f32, scale: f32) -> Page {
+        let size = IntSize::from_wh((width * scale) as u32, (height * scale) as u32).unwrap();
+        let mut pixmap = Pixmap::new(size.width(), size.height()).unwrap();
+        pixmap.fill(Color::from_rgba8(0xE9, 0xED, 0xED, 255));
+        let face = |bytes| Face::parse(bytes, 0).unwrap();
+        Page {
+            pixmap,
+            scale,
+            regular: face(include_bytes!("../../font/worksans-400.ttf")),
+            bold: face(include_bytes!("../../font/worksans-700.ttf")),
+        }
+    }
+
+    fn done(self) -> Picture {
+        let (width, height) = (self.pixmap.width(), self.pixmap.height());
+        Picture::new(width, height, self.scale, self.pixmap.take()).unwrap()
+    }
+
+    fn basket(&mut self) {
+        use Align::{Left, Middle, Right};
+        self.block([984.0, 116.0, 592.0, 372.0], 12.0, 0xFFFFFF);
+        self.text((1024.0, 152.0), 28.0, "Your order", true, INK, Left);
+        let rows = [
+            (202.0, "Blue cup", "18.00"),
+            (240.0, "Tea plate", "12.00"),
+            (278.0, "Milk jug", "24.00"),
+        ];
+        for (y, item, price) in rows {
+            self.block([1008.0, y - 26.0, 544.0, 1.0], 0.0, LINE);
+            self.text((1024.0, y), 22.0, item, false, INK, Left);
+            self.text((1536.0, y), 22.0, price, false, INK, Right);
+        }
+        self.block([1008.0, 314.0, 544.0, 44.0], 8.0, 0xE9EDED);
+        self.text((1024.0, 344.0), 24.0, "Total", true, INK, Left);
+        self.text((1536.0, 344.0), 24.0, "45.00", true, INK, Right);
+        self.block([1488.0, 388.0, 64.0, 24.0], 5.0, 0x2E6A5A);
+        self.text((1520.0, 404.5), 12.0, "Pay now", true, 0xFFFFFF, Middle);
+    }
+
     fn order(&mut self) {
         use Align::{Left, Right};
         self.block([36.0, 36.0, 796.0, 616.0], 12.0, 0xFFFFFF);

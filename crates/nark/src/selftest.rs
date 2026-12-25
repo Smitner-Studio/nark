@@ -1,16 +1,20 @@
 //! `nark --selftest FILE.png OUT/`: a layer that is never put on the screen gets the mouse, the
-//! keys and typed text from inside, and is drawn into picture files. The clipboard, the screen,
-//! the keys and the owner's agents are not touched. FILE.png is crates/nark/test/page.png.
+//! keys and typed text from inside, and is drawn into picture files. The app under it is the real
+//! one, on a [`Page`] in the place of the Mac: the clipboard, the screen, the keys and the owner's
+//! agents are not touched. FILE.png is crates/nark/test/page.png.
 
-use crate::capture::Image;
-use crate::layer::{Layer, set_hearer};
+use crate::app::{App, More};
+use crate::capture::{Done, Image};
+use crate::layer::Layer;
+use crate::outside::{Outside, Work};
 use crate::paint::area;
+use crate::practice::{self, Practice};
 use crate::{app, capture, clients, finish, guard, look, motion, scripts, sign, teller, walk};
-use agents::{Answer, Person};
+use agents::{Answer, Person, Target};
 use flow::tell::{refused, telling};
-use flow::{Do, Flow, Input, Memory, Next, State, Take};
+use flow::{Flow, Input, Memory, Next, State, Take};
 use marks::edges::Edges;
-use marks::{Mark, Origin, Point, Rect, point};
+use marks::{Mark, Point, Rect, point};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{AnyThread, MainThreadMarker, Message, sel};
@@ -21,46 +25,116 @@ use objc2_app_kit::{
     NSWindow,
 };
 use objc2_core_graphics::{
-    CGBitmapContextCreate, CGColorSpace, CGContext, CGImageAlphaInfo, kCGColorSpaceSRGB,
+    CGBitmapContextCreate, CGColorSpace, CGContext, CGImage, CGImageAlphaInfo, kCGColorSpaceSRGB,
 };
 use objc2_foundation::{
     NSData, NSDictionary, NSNotFound, NSPoint, NSRange, NSRect, NSSize, NSString,
 };
-use std::cell::RefCell;
+use serde_json::Value;
+use std::cell::{Cell, Ref, RefCell};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-/// What the app is in real life: the flow and the layer, joined, without the world around them.
+/// Stands where the Mac stands for the app, and keeps what would have been done to the Mac.
+#[derive(Default)]
+struct Page {
+    /// Waits for the picture.
+    wanted: RefCell<Option<Done>>,
+    /// Would run beside the app, on threads of its own.
+    beside: RefCell<Vec<Work>>,
+    copied: RefCell<Option<Vec<u8>>>,
+    said: RefCell<Option<String>>,
+    /// The small window would have come to the front.
+    shown: Cell<bool>,
+}
+
+impl Outside for Rc<Page> {
+    fn take(&self, _: &Layer, done: Done) {
+        *self.wanted.borrow_mut() = Some(done);
+    }
+
+    fn leaves_us_out(&self) -> bool {
+        true
+    }
+
+    fn up(&self, _: &Layer) {}
+
+    fn down(&self, _: Option<&Layer>) {}
+
+    fn warm(&self, _: &App) {}
+
+    fn clipboard(&self, picture: Option<&[u8]>) -> bool {
+        *self.copied.borrow_mut() = picture.map(<[u8]>::to_vec);
+        true
+    }
+
+    fn beside(&self, work: Work) {
+        self.beside.borrow_mut().push(work);
+    }
+
+    fn say(&self, _: &App, words: &str, _: Option<More>, _: Duration) {
+        *self.said.borrow_mut() = Some(words.to_owned());
+    }
+
+    fn show(&self, _: &App) {
+        self.shown.set(true);
+    }
+
+    fn state(&self, _: bool) {}
+}
+
+/// The app itself, with one layer that nobody sees.
 pub struct Bench {
-    pub flow: Flow,
-    pub layer: Layer,
+    app: Retained<App>,
+    page: Rc<Page>,
+    pub layer: Rc<Layer>,
     pub image: Image,
-    done: Vec<Do>,
+}
+
+impl Bench {
+    fn set_up(
+        targets: Vec<Target>,
+        flow: Flow,
+        layer: Layer,
+        image: Image,
+        main: MainThreadMarker,
+    ) {
+        let page = Rc::new(Page::default());
+        let app = app::stand_in(targets, layer, Box::new(page.clone()), main);
+        app.begin_with(flow);
+        let layer = app.first_layer().expect("it was just given one");
+        BENCH.set(Some(Bench { app, page, layer, image }));
+    }
+
+    pub fn flow(&self) -> Ref<'_, Flow> {
+        self.app.flow()
+    }
 }
 
 thread_local! {
     static BENCH: RefCell<Option<Bench>> = const { RefCell::new(None) };
 }
 
-pub fn bench<T>(use_it: impl FnOnce(&mut Bench) -> T) -> T {
-    BENCH.with_borrow_mut(|bench| use_it(bench.as_mut().expect("set up at the start")))
+pub fn bench<T>(use_it: impl FnOnce(&Bench) -> T) -> T {
+    BENCH.with_borrow(|bench| use_it(bench.as_ref().expect("set up at the start")))
 }
 
 pub fn feed(input: Input) {
-    // AppKit answers some of what follows with events of its own: one at a time.
-    let to_do = BENCH.try_with(|bench| {
-        let mut bench = bench.try_borrow_mut().ok()?;
-        let bench = bench.as_mut()?;
-        bench.layer.stop_for(&input);
-        let to_do = bench.flow.on(input);
-        for act in &to_do {
-            bench.layer.act(act, &bench.flow.view());
-        }
-        Some(to_do)
-    });
-    if let Ok(Some(to_do)) = to_do {
-        bench(|bench| bench.done.extend(to_do));
-    }
+    bench(|b| b.app.clone()).feed(input);
+    settle();
+}
+
+/// The main thread comes to what was put off.
+fn settle() {
+    bench(|b| b.app.clone()).catch_up();
+}
+
+/// The picture the app waits for is there.
+fn comes(image: Image) {
+    let wanted = bench(|b| b.page.wanted.take()).expect("the key was pressed before");
+    wanted(Ok(image));
+    settle();
 }
 
 const fn region(x: f32, y: f32, width: f32, height: f32) -> Rect {
@@ -76,7 +150,7 @@ pub const THREE: [(Rect, &str); 3] = [
     (region(800.0, 161.0, 368.0, 152.0), "Put the street first. That is what I look for."),
     (region(800.0, 466.0, 230.0, 130.0), "This button should be bigger."),
 ];
-const SEVEN: [(Rect, &str); 7] = [
+pub const SEVEN: [(Rect, &str); 7] = [
     (region(36.0, 104.0, 320.0, 74.0), "The day it was paid can stand beside the number."),
     (region(36.0, 378.0, 732.0, 56.0), "The price is missing here."),
     (region(560.0, 500.0, 208.0, 56.0), "So this is wrong, too."),
@@ -121,20 +195,49 @@ fn open(file: &Path, main: MainThreadMarker) -> Result<(Image, Layer), String> {
     Ok((image, layer))
 }
 
-/// A hand on a fresh layer over the page, for the film.
-pub fn hand(file: &Path, main: MainThreadMarker) -> Result<Hand, String> {
-    let (image, layer) = open(file, main)?;
-    set_hearer(feed);
-    let flow = Flow::new(false, None, Memory::default());
-    BENCH.set(Some(Bench { flow, layer, image, done: Vec::new() }));
+/// A hand on a fresh layer over the page, for the film. Or over this part of it, as if the screen
+/// were no larger; and there Robin can be told.
+pub fn hand(file: &Path, part: Option<Rect>, main: MainThreadMarker) -> Result<Hand, String> {
+    let (mut image, mut layer) = open(file, main)?;
+    let mut flow = Flow::new(false, None, Memory::default());
+    if let Some(r) = part {
+        let scale = layer.frame.scale;
+        let [x, y, wide, high] = [r.x, r.y, r.width, r.height].map(|side| f64::from(side * scale));
+        let part = CGImage::with_image_in_rect(Some(&image.0), area(x, y, wide, high));
+        image = Image(part.ok_or("the page has no such part")?);
+        layer = Layer::new(area(0.0, 0.0, r.width.into(), r.height.into()), scale.into(), main);
+        layer.warm();
+        flow = Flow::new(true, Some((0, "Robin".into())), Memory::default());
+        flow.on(Input::People { target: 0, people: vec![robin()] });
+    }
+    Bench::set_up(Vec::new(), flow, layer, image, main);
     Ok(Hand { out: PathBuf::new(), held: RefCell::default(), frames: RefCell::default() })
 }
 
 pub fn run(file: &Path, out: &Path, main: MainThreadMarker) -> Result<String, String> {
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
-    // Nothing of the person's own is read or written, above all not whether their Nark is busy.
+    // Nothing of the person's own is read or written. It is a new folder each time: what the app
+    // remembers from the last test would change this one.
+    let home = std::env::temp_dir().join(format!("nark-selftest-{}", std::process::id()));
+    std::fs::create_dir(&home).map_err(|e| format!("{}: {e}", home.display()))?;
     // SAFETY: no other thread runs yet.
-    unsafe { std::env::set_var("HOME", out) };
+    unsafe { std::env::set_var("HOME", &home) };
+    let said = everything(file, out, main);
+    let _ = std::fs::remove_dir_all(&home);
+    said
+}
+
+/// Somebody who can be told: they put all they get into this folder.
+fn who_keeps_it(out: &Path) -> Result<Vec<Target>, String> {
+    let keep = r#"cat > "$0/letter.txt" && cp "$1" "$2" "$0" && echo letter.txt"#;
+    let out = out.to_str().ok_or("the folder's name is no text")?;
+    let send = ["/bin/sh", "-c", keep, out, "{picture.png}", "{marks.json}"];
+    let opened = ["/bin/test", "-s", &format!("{out}/{{letter}}")];
+    let entry = serde_json::json!({ "agent": "Robin", "send": send, "opened": opened });
+    agents::read(&entry.to_string())
+}
+
+fn everything(file: &Path, out: &Path, main: MainThreadMarker) -> Result<String, String> {
     clients::check()?;
     capture::check()?;
     finish::check()?;
@@ -148,9 +251,6 @@ pub fn run(file: &Path, out: &Path, main: MainThreadMarker) -> Result<String, St
     {
         return Err("macOS does not number the screen".into());
     }
-    if app::hears_presses(take(frame), main) != [false, true, false] {
-        return Err("presses in other programs are not heard just while the layer is up".into());
-    }
     let person = |name: &str| Person {
         name: name.into(),
         reference: "1a".into(),
@@ -162,13 +262,20 @@ pub fn run(file: &Path, out: &Path, main: MainThreadMarker) -> Result<String, St
     let people = ["Robin", "writer", "shop", "studio"].map(person);
     let people: Vec<_> = people.into_iter().chain([far]).collect();
     let flow = || Flow::new(true, Some((0, "Robin".into())), Memory::default());
-    set_hearer(feed);
     let large = Layer::new(area(0.0, 0.0, 1800.0, 1169.0), 2.0, main);
-    let image_again = Image(image.0.clone());
-    BENCH.set(Some(Bench { flow: flow(), layer: large, image: image_again, done: Vec::new() }));
+    Bench::set_up(Vec::new(), flow(), large, image.clone(), main);
     dark_all_along()?;
-    BENCH.set(Some(Bench { flow: flow(), layer, image, done: Vec::new() }));
+    Bench::set_up(who_keeps_it(out)?, flow(), layer, image, main);
     let hand = Hand { out: out.into(), held: RefCell::default(), frames: RefCell::default() };
+
+    let hears = || bench(|b| b.app.hears_presses());
+    let before = hears();
+    hand.key_down();
+    let up = hears();
+    hand.leave()?;
+    if [before, up, hears()] != [false, true, false] {
+        return Err("presses in other programs are not heard just while the layer is up".into());
+    }
 
     evenly_dark(&hand)?;
 
@@ -209,7 +316,7 @@ pub fn run(file: &Path, out: &Path, main: MainThreadMarker) -> Result<String, St
     hand.enter()?;
     hand.next(&Next::Go("Tell studio".into()))?;
     // The button covers little, but what is under it can be marked as well.
-    let button = bench(|b| b.flow.view().button.map(|button| button.place)).ok_or("no button")?;
+    let button = bench(|b| b.flow().view().button.map(|button| button.place)).ok_or("no button")?;
     let on_button = point(button.x + 20.0, button.y + 20.0);
     hand.drag(on_button, on_button - point(60.0, 80.0))?;
     hand.expect(&[THREE[2].1, ""], "a drag that begins on the button")?;
@@ -228,7 +335,8 @@ pub fn run(file: &Path, out: &Path, main: MainThreadMarker) -> Result<String, St
     hand.enter()?;
     hand.expect(&THREE.map(|(_, text)| text), "three regions")?;
     hand.save("3-three.png")?;
-    let number = bench(|b| b.flow.view().tags.iter().find(|tag| tag.number == 2).map(|t| t.place));
+    let number =
+        bench(|b| b.flow().view().tags.iter().find(|tag| tag.number == 2).map(|t| t.place));
     let number = number.ok_or("the second has no number")?;
     let on_number = point(number.x + 6.0, number.y + 6.0);
     feed(Input::Hover(Some(on_number)));
@@ -319,34 +427,13 @@ pub fn run(file: &Path, out: &Path, main: MainThreadMarker) -> Result<String, St
 
     hand.enter()?;
     hand.enter()?;
-    if bench(|b| b.done.iter().any(|act| matches!(act, Do::Finish { .. }))) {
+    let is_open = || bench(|b| *b.flow().state() != State::Waiting);
+    if !is_open() {
         return Err("Enter twice at once tells somebody".into());
     }
     std::thread::sleep(Duration::from_millis(420));
-    hand.enter()?;
-    let finish = bench(|b| {
-        b.done.iter().rev().find_map(|act| match act {
-            Do::Finish { crop, marks, .. } => Some((*crop, marks.clone())),
-            _ => None,
-        })
-    });
-    let (crop, marks) = finish.ok_or("the later Enter does nothing")?;
-    let origin = Origin { when: Some("23 December, 17:08"), program: Some("Browser") };
-    let began = Instant::now();
-    let done = bench(|b| finish::render(&b.image, frame, &marks, crop, &origin))
-        .ok_or("no picture made")?;
-    let made = began.elapsed();
-    write(&out.join("for-people.png"), &done.marked)?;
-    let raw = done.raw_png();
-    write(&out.join("picture.png"), &raw)?;
-    let data = bench(|b| flow::data(b.flow.take(), &marks, done.crop));
-    write(&out.join("marks.json"), format!("{data:#}\n").as_bytes())?;
-    let raw = NSBitmapImageRep::imageRepWithData(&NSData::with_bytes(&raw)).ok_or("no raw one")?;
-    let says = [&data["picture"]["width"], &data["picture"]["height"]].map(|v| v.as_i64());
-    if says != [Some(raw.pixelsWide() as i64), Some(raw.pixelsHigh() as i64)] {
-        return Err(format!("the data says {says:?} of a picture that is not so large"));
-    }
-    if bench(|b| b.flow.state().clone()) != State::Waiting {
+    let made = tell(&hand, out)?;
+    if is_open() {
         return Err("telling holds the layer up".into());
     }
     sign_strip(&out.join("10-sign.png"))?;
@@ -365,15 +452,22 @@ pub fn run(file: &Path, out: &Path, main: MainThreadMarker) -> Result<String, St
         content.layoutSubtreeIfNeeded();
         save(&*grounded(&content)?, &out.join(name))
     };
-    // The small window: the first start, macOS just asked, asked before without success, all in
-    // order, and the list of programs.
-    let state = app::Shown::default();
+    // The small window: the first start, what was made then, macOS just asked, asked before without
+    // success, all in order, and the list of programs.
+    let state = app::Shown::default;
+    let practised = on_the_page(&hand)?;
+    write(&out.join("practice.png"), &practised)?;
+    let after = || Practice::Made(practised.clone());
     for (name, shown) in [
-        ("window-1.png", state),
-        ("window-2.png", app::Shown { asked: true, ..state }),
-        ("window-3.png", app::Shown { asked_before: true, ..state }),
-        ("window-4.png", app::Shown { allowed: true, ..state }),
-        ("window-5.png", app::Shown { allowed: true, choosing: true, ..state }),
+        ("window-1.png", app::Shown { practice: Practice::Page, ..state() }),
+        ("window-1-no-key.png", app::Shown { practice: Practice::Page, no_key: true, ..state() }),
+        ("window-1-again.png", app::Shown { practice: Practice::Page, allowed: true, ..state() }),
+        ("window-2.png", app::Shown { practice: after(), ..state() }),
+        ("window-2-again.png", app::Shown { practice: after(), allowed: true, ..state() }),
+        ("window-3.png", app::Shown { asked: true, ..state() }),
+        ("window-4.png", app::Shown { asked_before: true, ..state() }),
+        ("window-5.png", app::Shown { allowed: true, ..state() }),
+        ("window-6.png", app::Shown { allowed: true, choosing: true, ..state() }),
     ] {
         window(app::small_window(shown, main), name)?;
     }
@@ -383,9 +477,16 @@ pub fn run(file: &Path, out: &Path, main: MainThreadMarker) -> Result<String, St
         ("15-told.png", Answer::Taken),
         ("15-not-told.png", Answer::Refused(reason.into())),
         ("15-not-sure.png", Answer::Unsure),
+        (
+            "15-no-way.png",
+            Answer::KeptIn("ssh: connect to studio port 22: No route to host".into()),
+        ),
     ] {
-        window(app::notice_window(&after_a_letter(&hand, answer)?, main), name)?;
+        let page = matches!(answer, Answer::KeptIn(_)).then_some(More::Page(""));
+        window(app::notice_window(&after_a_letter(&hand, answer)?, page, main), name)?;
     }
+    let unread = app::notice_window("Robin has not read it yet", Some(More::Another), main);
+    window(unread, "15-not-read.png")?;
 
     // How long the look at the open windows takes; what it sees is not kept.
     let nobody = [clients::Program { id: String::new(), name: "nobody has this name".into() }];
@@ -408,6 +509,49 @@ pub fn run(file: &Path, out: &Path, main: MainThreadMarker) -> Result<String, St
         made.as_millis(),
         looked.as_secs_f64() * 1000.0,
     ))
+}
+
+/// Enter, and all that comes of it: the picture on the clipboard, the letter with what lies beside
+/// it, the command, and the words at the end. How long the picture took.
+fn tell(hand: &Hand, out: &Path) -> Result<Duration, String> {
+    // The edges were looked for, and nobody waits for them any more.
+    bench(|b| drop(b.page.beside.take()));
+    hand.enter()?;
+    let mut took = Vec::new();
+    for work in bench(|b| b.page.beside.take()) {
+        let began = Instant::now();
+        work();
+        took.push(began.elapsed());
+    }
+    settle();
+    let (copied, said) = bench(|b| (b.page.copied.take(), b.page.said.take()));
+    write(&out.join("for-people.png"), &copied.ok_or("nothing comes onto the clipboard")?)?;
+    if said.as_deref() != Some("Told Robin, and copied as picture") {
+        return Err(format!("after telling it says {said:?}"));
+    }
+    let read = |name: &str| std::fs::read(out.join(name)).map_err(|e| format!("{name}: {e}"));
+    let letter = String::from_utf8_lossy(&read("letter.txt")?).into_owned();
+    if let Some((_, lost)) = SEVEN.iter().find(|(_, text)| !letter.contains(text)) {
+        return Err(format!("the letter does not hold {lost:?}"));
+    }
+    let raw = NSBitmapImageRep::imageRepWithData(&NSData::with_bytes(&read("picture.png")?));
+    let raw = raw.ok_or("the letter has no picture")?;
+    let data: Value = serde_json::from_slice(&read("marks.json")?).map_err(|e| e.to_string())?;
+    let says = [&data["picture"]["width"], &data["picture"]["height"]].map(|v| v.as_i64());
+    if says != [Some(raw.pixelsWide() as i64), Some(raw.pixelsHigh() as i64)] {
+        return Err(format!("the data says {says:?} of a picture that is not so large"));
+    }
+    // They have it, and two seconds later the first question finds that out.
+    for work in bench(|b| b.page.beside.take()) {
+        work();
+    }
+    settle();
+    let (said, line) = bench(|b| (b.page.said.take(), b.app.flow().last_letter()));
+    let line = line.unwrap_or_default();
+    if said.as_deref() != Some("Robin has read it") || !line.contains(", read by ") {
+        return Err(format!("a letter that was read says {said:?}, and in the menu {line:?}"));
+    }
+    took.first().copied().ok_or_else(|| "Enter does nothing".into())
 }
 
 /// A take in which the dark seemed to get darker and darker: five regions, looked at after each
@@ -448,9 +592,6 @@ fn dark_all_along() -> Result<(), String> {
         look(format!("region {} done", n + 1))?;
     }
     hand.leave()?;
-    if std::env::var_os("NARK_DARK").is_some() {
-        eprintln!("the take: {seen:?}");
-    }
     if seen.len() != 1 {
         return Err(format!("the dark changes in the take: {seen:?}"));
     }
@@ -462,7 +603,7 @@ fn dark_all_along() -> Result<(), String> {
 fn dark_places() -> Result<Vec<[u8; 4]>, String> {
     bench(|b| b.layer.stop_for(&Input::Escape));
     let stage = bench(|b| b.layer.stage.clone());
-    let holes = bench(|b| b.flow.view().regions.clone());
+    let holes = bench(|b| b.flow().view().regions.clone());
     let over = |view: &Retained<NSView>| {
         let name = view.class().name().to_string_lossy().into_owned();
         !view.isHidden()
@@ -593,7 +734,7 @@ fn steps(hand: &Hand, edges: &Edges) -> Result<[Vec<Duration>; 2], String> {
         hand.key_down();
         hand.picture_comes();
         if round % 2 == 1 {
-            let picture = bench(|b| b.flow.picture());
+            let picture = bench(|b| b.flow().picture());
             feed(Input::Edges { picture, edges: edges.clone() });
         }
         hand.frames.take();
@@ -612,12 +753,9 @@ fn steps(hand: &Hand, edges: &Edges) -> Result<[Vec<Duration>; 2], String> {
 fn catch_and_click(hand: &Hand) -> Result<String, String> {
     hand.key_down();
     hand.picture_comes();
-    let (image, frame) = bench(|b| (b.image.clone(), b.layer.frame));
     let began = Instant::now();
-    let edges = finish::edges(&image, frame).ok_or("no edges could be looked for")?;
+    let edges = hand.edges_come()?;
     let found = began.elapsed().as_secs_f64() * 1000.0;
-    let picture = bench(|b| b.flow.picture());
-    feed(Input::Edges { picture, edges: edges.clone() });
     let last = || {
         let marks = marks_now();
         marks.last().and_then(|mark| match mark {
@@ -675,8 +813,7 @@ fn white_comes() {
         NSGraphicsContext::setCurrentContext(None);
         rep.CGImage()
     });
-    bench(|b| b.layer.picture(white.map(|white| Image(white.into())).as_ref()));
-    feed(Input::Picture(Ok(())));
+    comes(Image(white.expect("a white picture").into()));
 }
 
 pub struct Pixels {
@@ -746,9 +883,60 @@ pub fn through_layers(view: &NSView, scale: usize) -> Result<Pixels, String> {
     Ok(pixels)
 }
 
+/// The first picture somebody makes: a click on the wrong total of the made-up page.
+fn on_the_page(hand: &Hand) -> Result<Vec<u8>, String> {
+    let work = || {
+        bench(|b| b.page.beside.take()).into_iter().for_each(|work| work());
+        settle();
+    };
+    let places = || bench(|b| b.flow().view().regions);
+    let app = bench(|b| {
+        drop(b.page.beside.take());
+        b.page.copied.take();
+        b.page.said.take();
+        b.app.clone()
+    });
+    let only = app.practise_unseen().ok_or("the key does nothing on the made-up page")?;
+    settle();
+    if bench(|b| b.page.wanted.take()).is_some() {
+        return Err("for the made-up page macOS is asked for a picture".into());
+    }
+    // The edges on it.
+    work();
+    hand.click(point(only.x - 200.0, only.y + 40.0))?;
+    if !places().is_empty() {
+        return Err("beside the made-up page something can be marked".into());
+    }
+    let (x, y) = practice::TOTAL;
+    hand.click(point(only.x + x, only.y + y))?;
+    match places()[..] {
+        // The band it stands on, as in the film on the front page, with room for its number beside it.
+        [r] if r.width > 340.0 && r.height < 46.0 && r.x - only.x > 41.0 => {}
+        ref wrong => return Err(format!("a click on the wrong total takes {wrong:?}")),
+    }
+    hand.typed("This should be 54.00")?;
+    hand.enter()?;
+    let crop = bench(|b| b.flow().view().button.map(|button| button.crop));
+    if crop != Some(only) {
+        return Err(format!("not the made-up page goes along, but {crop:?}"));
+    }
+    std::thread::sleep(Duration::from_millis(420));
+    hand.enter()?;
+    work();
+    let (copied, said, shown) =
+        bench(|b| (b.page.copied.take(), b.page.said.take(), b.page.shown.take()));
+    if said.as_deref().is_some_and(|said| said.contains("Told")) {
+        return Err(format!("somebody is told of the made-up page: {said:?}"));
+    }
+    match (app.practice(), copied) {
+        (Practice::Made(made), Some(copied)) if made == copied && shown => Ok(made),
+        _ => Err("the small window does not show the picture that was made".into()),
+    }
+}
+
 /// What somebody sees who has no agents.json.
 fn without_an_agent(hand: &Hand) -> Result<(), String> {
-    bench(|b| b.flow = Flow::new(false, None, Memory::default()));
+    bench(|b| b.app.begin_with(Flow::new(false, None, Memory::default())));
     hand.key_down();
     hand.picture_comes();
     hand.mark(&THREE[2])?;
@@ -758,31 +946,28 @@ fn without_an_agent(hand: &Hand) -> Result<(), String> {
     hand.leave()
 }
 
-/// The words of the notice when this has become of a letter.
-fn after_a_letter(hand: &Hand, answer: Answer) -> Result<String, String> {
-    let robin = Person {
+fn robin() -> Person {
+    Person {
         name: "Robin".into(),
         reference: String::new(),
         shown: "Robin".into(),
         reachable: true,
         target: 0,
-    };
-    bench(|b| b.flow = Flow::new(true, Some((0, "Robin".into())), Memory::default()));
+    }
+}
+
+/// The words of the notice when this has become of a letter.
+fn after_a_letter(hand: &Hand, answer: Answer) -> Result<String, String> {
+    let robin_first = Flow::new(true, Some((0, "Robin".into())), Memory::default());
+    bench(|b| b.app.begin_with(robin_first));
     hand.key_down();
     hand.picture_comes();
-    feed(Input::People { target: 0, people: vec![robin] });
+    feed(Input::People { target: 0, people: vec![robin()] });
     hand.mark(&THREE[2])?;
     hand.enter()?;
     std::thread::sleep(Duration::from_millis(420));
     hand.enter()?;
-    let picture = bench(|b| b.flow.picture());
-    feed(Input::Copied { picture, done: true });
-    feed(Input::Sent { picture, answer });
-    let said = bench(|b| match b.done.last() {
-        Some(Do::Told(words) | Do::NotTold(words)) => Some(words.clone()),
-        _ => None,
-    });
-    said.ok_or_else(|| "nothing is said about a letter".into())
+    hand.answered(answer)
 }
 
 /// The sign while it tells, and while a note comes back, large and side by side.
@@ -807,13 +992,14 @@ fn sign_strip(file: &Path) -> Result<(), String> {
     save(&strip, file)
 }
 
-fn take(frame: marks::Frame) -> Take {
+fn take(layer: &Layer) -> Take {
     let taken_at = "2026-12-23T17:08:00Z".into();
-    Take { frame, program: Some("Browser".into()), taken_at }
+    let (screen, frame) = (layer.display, layer.frame);
+    Take { screen, frame, only: None, program: Some("Browser".into()), taken_at }
 }
 
 fn marks_now() -> Vec<Mark> {
-    bench(|b| b.flow.marks().to_vec())
+    bench(|b| b.flow().marks().to_vec())
 }
 
 pub fn write(file: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -877,6 +1063,7 @@ impl Hand {
             NSEventType::LeftMouseUp => to.mouseUp(&event),
             _ => to.mouseDragged(&event),
         }
+        settle();
         Ok(())
     }
 
@@ -939,17 +1126,43 @@ impl Hand {
         let place = NSRange::new(NSNotFound as usize, 0);
         // SAFETY: a string, for the place where the cursor is.
         unsafe { writer.insertText_replacementRange(text, place) };
+        settle();
         Ok(())
     }
 
     pub fn key_down(&self) {
-        bench(|b| b.layer.clear(false, true));
-        feed(Input::Key(take(bench(|b| b.layer.frame))));
+        bench(|b| drop(b.page.beside.take()));
+        feed(Input::Key(take(&bench(|b| b.layer.clone()))));
     }
 
     pub fn picture_comes(&self) {
-        bench(|b| b.layer.picture(Some(&b.image)));
-        feed(Input::Picture(Ok(())));
+        comes(bench(|b| b.image.clone()));
+    }
+
+    /// The picture is on the clipboard, and this has become of the letter: what is said then.
+    pub fn answered(&self, answer: Answer) -> Result<String, String> {
+        let picture = bench(|b| b.flow().picture());
+        feed(Input::Copied { picture, done: true });
+        bench(|b| b.page.said.take());
+        feed(Input::Sent { picture, answer, at: "17:08".into() });
+        bench(|b| b.page.said.take()).ok_or_else(|| "nothing is said about a letter".into())
+    }
+
+    /// Somebody has opened the letter: what is said then.
+    pub fn was_read(&self) -> Result<String, String> {
+        let picture = bench(|b| b.flow().picture());
+        feed(Input::Opened { picture, opened: Some(true), at: "17:08".into() });
+        bench(|b| b.page.said.take())
+            .ok_or_else(|| "nothing is said of a letter that was read".into())
+    }
+
+    /// From now on a click finds what lies under it.
+    pub fn edges_come(&self) -> Result<Edges, String> {
+        let (image, frame) = bench(|b| (b.image.clone(), b.layer.frame));
+        let edges = finish::edges(&image, frame).ok_or("no edges could be looked for")?;
+        let picture = bench(|b| b.flow().picture());
+        feed(Input::Edges { picture, edges: edges.clone() });
+        Ok(edges)
     }
 
     pub fn mark(&self, (place, text): &(Rect, &str)) -> Result<(), String> {
@@ -966,11 +1179,12 @@ impl Hand {
             },
             Err(_) => self.key("\r", 36, NSEventModifierFlags::empty())?,
         }
+        settle();
         Ok(())
     }
 
     fn next(&self, wanted: &Next) -> Result<(), String> {
-        let says = bench(|b| b.flow.view().button.map(|button| button.next));
+        let says = bench(|b| b.flow().view().button.map(|button| button.next));
         if says.as_ref() == Some(wanted) {
             return Ok(());
         }
@@ -979,7 +1193,7 @@ impl Hand {
 
     pub fn leave(&self) -> Result<(), String> {
         feed(Input::Escape);
-        if bench(|b| b.flow.state().clone()) != State::Waiting {
+        if bench(|b| b.flow().state().clone()) != State::Waiting {
             return Err("Esc does not leave".into());
         }
         Ok(())
@@ -1015,10 +1229,10 @@ impl Hand {
             (event, b.layer.window().retain())
         });
         let event = event.ok_or("no key event")?;
-        if held.contains(NSEventModifierFlags::Command) && window.performKeyEquivalent(&event) {
-            return Ok(());
+        if !held.contains(NSEventModifierFlags::Command) || !window.performKeyEquivalent(&event) {
+            window.firstResponder().ok_or("nobody has the keyboard")?.keyDown(&event);
         }
-        window.firstResponder().ok_or("nobody has the keyboard")?.keyDown(&event);
+        settle();
         Ok(())
     }
 
@@ -1062,7 +1276,7 @@ impl Hand {
 }
 
 /// `view` drawn into a bitmap by AppKit, on the ground its window has.
-fn grounded(view: &NSView) -> Result<Retained<NSBitmapImageRep>, String> {
+pub fn grounded(view: &NSView) -> Result<Retained<NSBitmapImageRep>, String> {
     let bounds = area(0.0, 0.0, view.bounds().size.width, view.bounds().size.height);
     let drawn = bitmap(bounds.size)?;
     view.cacheDisplayInRect_toBitmapImageRep(view.bounds(), &drawn);
@@ -1087,7 +1301,13 @@ fn grounded(view: &NSView) -> Result<Retained<NSBitmapImageRep>, String> {
 }
 
 pub fn bitmap(size: NSSize) -> Result<Retained<NSBitmapImageRep>, String> {
-    let (width, height) = (size.width as isize * 2, size.height as isize * 2);
+    bitmap_at(size, 2)
+}
+
+/// With so many pixels to a point.
+pub fn bitmap_at(size: NSSize, scale: usize) -> Result<Retained<NSBitmapImageRep>, String> {
+    let (width, height) =
+        (size.width as isize * scale as isize, size.height as isize * scale as isize);
     // SAFETY: with no memory given, the bitmap makes its own; the colour space is a constant.
     let rep = unsafe {
         NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(

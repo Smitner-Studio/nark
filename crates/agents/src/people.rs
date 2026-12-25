@@ -59,11 +59,21 @@ pub(crate) fn reads_as(a: &str, b: &str) -> bool {
     plain(a) == plain(b)
 }
 
+/// A longer one would leave no room for the others, nor for the picture under them.
+const LONGEST: usize = 100;
+
+/// Whether a program gets just what a person reads: nothing in it that nobody sees, and it does not
+/// look like one of the program's own options.
+fn is_plain(word: &str) -> bool {
+    word.chars().count() <= LONGEST && seen_in_a_line(word) == word && !word.starts_with('-')
+}
+
 /// The list as `ask` prints it. None if that is not a list: the last one then stays.
 pub fn parse(text: &str, target: &Target) -> Option<Vec<Person>> {
     let Value::Array(rows) = serde_json::from_str(text).ok()? else { return None };
     let person = |row: &Value| {
         let word = |key: &str| row.get(key)?.as_str().filter(|word| !word.is_empty());
+        let word = |key: &str| word(key).filter(|word| is_plain(word));
         let (name, reference, host) = (word("name")?, word("ref")?, word("host")?);
         let itself = row.get("self").and_then(Value::as_bool).unwrap_or(false);
         (!itself && !target.leaves_out(name)).then(|| Person {

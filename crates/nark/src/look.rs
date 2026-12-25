@@ -28,12 +28,17 @@ pub const ACCENT: u32 = marks::look::ACCENT;
 
 const INTER: &[u8] = include_bytes!("../../marks/font/inter-400.ttf");
 const INTER_SEMIBOLD: &[u8] = include_bytes!("../../marks/font/inter-600.ttf");
+const WORK_SANS: &[u8] = include_bytes!("../../marks/font/worksans-400.ttf");
+const WORK_SANS_BOLD: &[u8] = include_bytes!("../../marks/font/worksans-700.ttf");
 
-/// Inter, as in the pictures `marks` draws.
+/// Inter, as in the pictures `marks` draws, and Work Sans for the made-up page, which is not ours
+/// to look at.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Face {
     Plain,
     Strong,
+    Shop,
+    ShopStrong,
 }
 
 pub fn color(rgb: u32) -> Retained<NSColor> {
@@ -63,6 +68,8 @@ pub fn descriptor(face: Face) -> Option<CFRetained<CTFontDescriptor>> {
     let bytes = match face {
         Face::Plain => INTER,
         Face::Strong => INTER_SEMIBOLD,
+        Face::Shop => WORK_SANS,
+        Face::ShopStrong => WORK_SANS_BOLD,
     };
     // SAFETY: the bytes are a font, and never change.
     unsafe { CTFontManagerCreateFontDescriptorFromData(&CFData::from_static_bytes(bytes)) }
@@ -75,8 +82,8 @@ fn make(size: f64, face: Face) -> Retained<NSFont> {
         NSFont::fontWithDescriptor_size(descriptor, size)
     });
     made.unwrap_or_else(|| match face {
-        Face::Plain => NSFont::systemFontOfSize(size),
-        Face::Strong => NSFont::boldSystemFontOfSize(size),
+        Face::Plain | Face::Shop => NSFont::systemFontOfSize(size),
+        Face::Strong | Face::ShopStrong => NSFont::boldSystemFontOfSize(size),
     })
 }
 

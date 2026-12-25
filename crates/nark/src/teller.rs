@@ -107,7 +107,7 @@ impl Teller {
                 (Some(note), Some(to)) => {
                     stage.window.setFrame_display(on_the_way(from, to, note), true);
                 }
-                _ => stage.window.orderOut(None),
+                _ => stage.land(),
             }
             if t >= tell::PSST && !stage.sounded.replace(true) {
                 stage.sound();
@@ -131,7 +131,7 @@ impl Teller {
             stage.button.setImage(Some(&sign::image(pose)));
             match pose.note {
                 Some(note) => stage.window.setFrame_display(on_the_way(out, hat, note), true),
-                None => stage.window.orderOut(None),
+                None => stage.land(),
             }
         });
     }
@@ -176,6 +176,12 @@ impl Stage {
                 high + 12.0 - sign::UNDER_THE_HAT.y,
             )
         })
+    }
+
+    /// The picture has arrived, or none was on its way. Nothing of it stays in the window.
+    fn land(&self) {
+        self.window.orderOut(None);
+        self.still.show(None);
     }
 
     fn sound(&self) {

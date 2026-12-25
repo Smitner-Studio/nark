@@ -28,6 +28,9 @@ fn main() {
         println!("wrote {} ({} bytes)", path.display(), bytes.len());
     };
 
+    save("shop-3x.png", &page::film(3.0).png());
+    // It is kept as crates/nark/test/shop.png, with 144 dots to an inch.
+    save("shop.png", &page::film(2.0).png());
     for scale in [1.0, 2.0] {
         let shop = page::shop(scale);
         let board = marked_page(&shop);

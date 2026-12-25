@@ -36,12 +36,13 @@ thing, say what is wrong with it, and your words stand in the comment. They are 
 1. **Point.** Command+Shift+Y, and the screen holds still. Click what you mean, or drag over it.
 2. **Write.** What you would say to somebody beside you. Enter closes it into its number. Then the next one,
    if there is one.
-3. **Tell.** Enter again, and your agent has it all. It is on your clipboard as well, as one picture: paste it
-   wherever you talk to people.
+3. **Tell.** Enter again, and your agent has it all. Under the hat in your menu bar stands who was told, and, if
+   your agent can say so, that it was read. It is on your clipboard as well, as one picture: paste it wherever
+   you talk to people.
 
 Changed your mind? Esc, and nobody has heard a thing.
 
-<img src="docs/marked.png" alt="A shop's order page with three things marked in orange, and the three comments beside it." width="720">
+<img src="docs/hover.gif" alt="The shop's order page with three orange frames and the numbers 1, 2 and 3. The pointer goes from one number to the next, and each time the comment of that number opens beside it and closes again: This sum is wrong, it should be 54.00. Make this button bigger. Add a photo here." width="720">
 
 **What it runs on.** A Mac with macOS 14 or later. Tried by us on one Mac only: Apple silicon, macOS 27.
 [Tell us](https://github.com/Smitner-Studio/nark/issues) if it does not run on yours. Linux comes later.
@@ -60,12 +61,16 @@ press the mouse in another program, and makes way.
 **Where it goes.** Onto your clipboard, and macOS does not offer it to your other devices; to an agent only if
 you [name one](#tell-your-agent). Nark has no network code: no account, no telemetry, no update check. It
 writes no picture you copied to your disk. One you tell an agent lies there for
-[at least seven days](docs/tell-an-agent.md#what-is-kept), and where your agent sends it is up to your agent. But
-your last pictures stay in its memory until you quit it, with the whole screen behind them, also if you left
-with Esc. "Open the Last One" takes it from there. A picture holds the part of the screen around your marks, not
-the marked things alone. Under the comments stand the time and **the name of the program that was in front**;
-"Hide the name" by the button takes that name away, but not where macOS itself shows it: in the menu bar, if your
-marks reach up there.
+[at least seven days](docs/tell-an-agent.md#what-is-kept), and where your agent sends it is up to your agent. For
+ten minutes your last two stay in memory, with the whole screen behind them, so that "Open the Last One" can
+bring one back. They go at once when you lock the screen, but for one you had not finished. A picture holds the
+part of the screen around your marks, not the marked things alone. Under the comments stand the time and **the
+name of the program that was in front**; "Hide the name" by the button takes that name away, but not where macOS
+itself shows it: in the menu bar, if your marks reach up there.
+
+This is what you paste:
+
+<img src="docs/marked.png" alt="One picture: at the left a part of the shop's order page with three things marked in orange, at the right the three comments beside their numbers, and under them the time and the program." width="720">
 
 ## On your Mac
 
@@ -78,13 +83,17 @@ scripts/setup.sh
 ```
 
 That builds Nark, puts it into `/Applications` and opens it. It went well if a line begins
-`install: ok, Nark`. Then it needs your word: press "Let macOS ask", switch Nark on in System
-Settings, and press "Quit and open again". Its window then says "Nark is ready".
+`install: ok, Nark`. Its window shows a small made-up page with a wrong sum. Press the three keys, click the
+sum and write: that is your first picture, before macOS is asked for anything. For your own screen it then needs
+your word: press "Let macOS ask", switch Nark on in System Settings, and press "Quit and open again". Its window
+then says "Nark is ready".
 
 It lives in the menu bar and does not start at login; add it to your login items if you want that. macOS asks
-for one permission, to record the screen: without it no app can take a picture of other windows. Nark lends it
-to every command you name in `agents.json`, and to whatever that starts; and any program that runs as you can
-write into that file, and so see your screen as well.
+for one permission, to record the screen: without it no app can take a picture of other windows. It stays with
+Nark: a command you name in `agents.json` gets the pictures you tell it, and not the screen. Since version 15
+macOS may ask about the same permission again now and then, in words like these: Nark "is requesting to bypass
+the system private window picker and directly access your screen and audio". So it speaks of every app that does
+not let Apple's own window choose the picture. Nark takes no sound.
 [How to update, and how to remove it](docs/updates.md).
 
 **Programs that must never be in a picture**, like a password manager, go on a list: "Never with
@@ -115,11 +124,13 @@ cp "$1" "$folder/"
 ```
 
 The script gets the letter on standard input: your comments, and where in the picture each of them points. `$1`
-is the picture, as it was, with nothing drawn on it. Write your own name for `you`, quit Nark, open it again,
-and the button says "Tell Robin". [The guide](docs/tell-an-agent.md) has the rest, and a script for Claude Code.
+is the picture, as it was, with nothing drawn on it. Write your home folder for `/Users/you` (`echo $HOME` says
+it), quit Nark, open it again, and the button says "Tell Robin". [The guide](docs/tell-an-agent.md) has the
+rest, and a script for Claude Code.
 
-**Name only what you would trust with your screen.** To macOS that program is a part of Nark, and can record
-the screen without being asked.
+**Name only what you would trust with your pictures.** It gets each one you tell it, and what you wrote. It does
+not get Nark's permission to record the screen. But any program that runs as you can write into that file, and
+name itself.
 
 <details>
 <summary>All it can do, step by step</summary>
@@ -135,7 +146,7 @@ the screen without being asked.
    you have named nobody. Either way your screen is back, and you can paste one picture with your comments
    beside it, set large: a few of them can be read in a chat without a click.
 5. **Esc,** and you are out without a copy. "Open the Last One" in the menu brings the marks back,
-   until you quit Nark.
+   for ten minutes.
 
 Claude Code in a terminal takes a picture with **Control+V**.
 

@@ -92,10 +92,15 @@ fn a_region_is_pulled_by_an_edge_or_corner_and_moved_whole() {
 
     assert_eq!(board.pick(point(700.0, 600.0), TOLERANCE), None);
 
+    // A line, as under a word, is meant and gets room. What is short both ways is not.
     board.begin_region(point(700.0, 500.0));
     board.drag(point(707.0, 600.0));
+    assert!(board.end());
+    assert_eq!(rect_of(&board.marks()[1]), rect(699.5, 500.0, 8.0, 100.0));
+    board.begin_region(point(900.0, 500.0));
+    board.drag(point(907.0, 506.0));
     assert!(!board.end());
-    assert_eq!(board.marks().len(), 1);
+    assert_eq!(board.marks().len(), 2);
 }
 
 #[test]
@@ -185,10 +190,13 @@ fn the_comments_stand_beside_an_untouched_picture() {
             if y < high {
                 assert!(left == &alone.rgba()[y * wide * 4..(y + 1) * wide * 4], "row {y}");
             } else {
-                assert!(left.chunks_exact(4).all(|p| p == ground), "row {y}");
+                assert!(left.as_chunks::<4>().0.iter().all(|p| ground == p), "row {y}");
             }
             let edge = y < 16 || y >= height - 16;
-            assert!(!edge || right.chunks_exact(4).all(|p| p == ground), "row {y} is cut");
+            assert!(
+                !edge || right.as_chunks::<4>().0.iter().all(|p| ground == p),
+                "row {y} is cut"
+            );
         }
     }
 }

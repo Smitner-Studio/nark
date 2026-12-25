@@ -14,7 +14,7 @@ use objc2_core_text::{
     CTFont, CTFontUIFontType, CTLine, CTRun, CTTypesetter, kCTFontAttributeName,
     kCTForegroundColorFromContextAttributeName,
 };
-use std::ptr::null;
+use std::ptr::{null, null_mut};
 
 /// The hand of the Mac.
 pub struct System;
@@ -141,6 +141,16 @@ fn reads_to_the_left(text: &CFAttributedString) -> bool {
 }
 
 impl Line for Row {
+    fn width(&self) -> f32 {
+        let Some(line) = &self.line else { return 0.0 };
+        // SAFETY: it only reads, and what is not asked for may be null.
+        let wide = unsafe {
+            line.typographic_bounds(null_mut(), null_mut(), null_mut())
+                - line.trailing_whitespace_width()
+        };
+        wide as f32
+    }
+
     fn draw(&self, at: Point, color: u32, canvas: &mut Canvas) {
         let Some(line) = &self.line else { return };
         let (width, height) = (canvas.frame.width_px as usize, canvas.frame.height_px as usize);

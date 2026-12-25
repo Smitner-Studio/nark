@@ -36,7 +36,7 @@ unsafe impl Send for Content {}
 
 static CONTENT: Mutex<Option<Content>> = Mutex::new(None);
 
-type Done = Box<dyn FnOnce(Result<Image, String>) + Send>;
+pub type Done = Box<dyn FnOnce(Result<Image, String>) + Send>;
 
 /// Fetch the list anew, in the background.
 pub fn warm() {

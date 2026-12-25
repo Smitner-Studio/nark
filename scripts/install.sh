@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Put target/Nark.ready into /Applications as Nark.app and open it (`task install`). The version
-# before stays in Nark's own folder. While Nark is up over the screen or a letter is on its way,
-# nothing is changed. It builds and signs nothing and needs no password, only an account that may
-# write to /Applications. NARK_INTO names another folder: the app is then only put there, not
-# opened, and what macOS allows is left alone.
+# before stays in Nark's own folder, also when the same one is installed twice. While Nark is up over
+# the screen or a letter is on its way, nothing is changed. It builds and signs nothing and needs no
+# password, only an account that may write to /Applications. NARK_INTO names another folder: the app
+# is then only put there, not opened, and what macOS allows is left alone.
 set -euo pipefail
 
 root=$(CDPATH="" cd "$(dirname "$0")/.." && pwd)
@@ -22,12 +22,33 @@ into=$(cd "${NARK_INTO:-/Applications}" 2> /dev/null && pwd -P) || no "there is 
 [ -w "$into" ] || no "this account may not write to $into; NARK_INTO names another folder"
 place=$into/Nark.app
 beside=$into/.Nark.new
+spare=$into/.Nark.old
 # The version kept from /Applications is never replaced by one from another folder.
 [ "$into" = /Applications ] || before=$into/version-before
+# Where the one that is replaced goes.
+old=$before
 
 sound() {
   /usr/bin/codesign --verify --strict "$1" 2> /dev/null &&
     [ "$(/usr/bin/plutil -extract CFBundleIdentifier raw "$1/Contents/Info.plist")" = "$id" ]
+}
+
+# What macOS ties its permission to: a certificate, or with an ad hoc signature this one build.
+tied_to() {
+  /usr/bin/codesign -d -r- "$1" 2> /dev/null | sed -n 's/^.*designated => //p'
+}
+
+# Its number and the commit it was built from.
+version_of() {
+  "$1/Contents/MacOS/nark" --version 2> /dev/null || true
+}
+
+# Built from a folder with changes of its own, two that say the same may still differ.
+same() {
+  local one
+  one=$(version_of "$1")
+  case "$one" in "" | *-dirty*) return 1 ;; esac
+  [ "$one" = "$(version_of "$2")" ]
 }
 
 # Every running Nark by its whole path, never by a mere name.
@@ -65,9 +86,10 @@ moved=
 # Whatever ends this, a Nark is in its place afterwards.
 leave() {
   if [ -n "$moved" ] && [ ! -e "$place" ]; then
-    mv "$before" "$place" && echo "install: the version before is back in its place; open it again" >&2
+    mv "$old" "$place" && echo "install: the version before is back in its place; open it again" >&2
   fi
   rm -rf "${beside:?}"
+  [ ! -e "$place" ] || rm -rf "${spare:?}"
 }
 trap leave EXIT
 rm -rf "${beside:?}"
@@ -92,12 +114,16 @@ for _ in $(seq 1 50); do
 done
 [ -z "$(running)" ] || no "Nark does not end"
 
+was=
 if [ -e "$place" ]; then
-  mkdir -p "${before%/*}"
-  rm -rf "${before:?}"
+  was=$(tied_to "$place")
+  # The same version once more, as after a bad update: the one to go back to is still the one before.
+  if same "$place" "$beside"; then old=$spare; fi
+  mkdir -p "${old%/*}"
+  rm -rf "${old:?}"
   # Said beforehand: a signal may come right after the move.
   moved=1
-  if ! mv "$place" "$before"; then
+  if ! mv "$place" "$old"; then
     echo "install: $place could not be moved, so it is still the old one; it was ended, open it again" >&2
     exit 1
   fi
@@ -106,28 +132,38 @@ if ! mv "$beside" "$place"; then
   echo "install: the new version could not be put into its place" >&2
   exit 1
 fi
+rm -rf "${spare:?}"
 
 if [ -n "${NARK_INTO:-}" ]; then
   echo "install: ok, $("$place/Contents/MacOS/nark" --version) is in $place, and not opened"
   exit 0
 fi
 
-# To macOS each build that is signed ad hoc is a new app, but the switch in System Settings stays
-# on for the old one and does nothing. With a certificate the permission carries over.
-about=$(/usr/bin/codesign -dvvv "$place" 2>&1)
-hash=$(sed -n 's/^CDHash=//p' <<< "$about")
-if grep -q '^Signature=adhoc' <<< "$about" &&
-  [ "$hash" != "$(cat "$home/asked-for" 2> /dev/null || true)" ]; then
+# Tied to something else, the switch in System Settings stays on for the old one and does nothing. So
+# the permission is taken back, and macOS asks for the new one.
+now=$(tied_to "$place")
+if [ "$now" != "${was:-$(cat "$home/asked-for" 2> /dev/null || true)}" ]; then
   # It fails where macOS has never heard of Nark, and then there is nothing to take away.
   /usr/bin/tccutil reset ScreenCapture "$id" > /dev/null 2>&1 || true
-  mkdir -p "$home"
   # Its window then begins with "Let macOS ask", not with a switch that is gone.
   rm -f "$home/asked"
-  echo "$hash" > "$home/asked-for"
   echo "install: macOS will ask whether Nark may record the screen"
 fi
-/usr/bin/open "$place"
+mkdir -p "$home"
+echo "$now" > "$home/asked-for"
+# Right after the old one has ended macOS may refuse to open the new one.
+opened=
+for _ in 1 2 3 4 5; do
+  if /usr/bin/open "$place" 2> /dev/null; then
+    opened=1
+    break
+  fi
+  sleep 1
+done
 echo "install: ok, $("$place/Contents/MacOS/nark" --version) is in $place"
+if [ -z "$opened" ]; then
+  echo "install: BUT macOS did not open it, so no Nark runs now. Open it yourself: open $place" >&2
+fi
 
 more=$(others)
 if [ -n "$more" ]; then

@@ -26,7 +26,9 @@ pub use shape::{Shape, frame_of, shapes, shapes_on_screen};
 pub use text::{Weight, lines_outlines, text_outlines};
 
 /// A press that moves less than this, in points, is a click.
-pub const CLICK: f32 = 8.0;
+pub const CLICK: f32 = 4.0;
+/// No region has a side shorter than this, in points, and no arrow is.
+pub const SMALLEST: f32 = 8.0;
 /// How far from a mark, in points, a press still takes it.
 pub const TOLERANCE: f32 = 12.0;
 /// How much of the picture to keep around the regions, for [`frame_of`].
@@ -93,6 +95,8 @@ struct Drag {
 #[derive(Clone, Debug)]
 pub struct Board {
     frame: Frame,
+    /// No mark leaves this part of the picture.
+    limits: Rect,
     marks: Vec<Mark>,
     past: Vec<Vec<Mark>>,
     future: Vec<Vec<Mark>>,
@@ -102,8 +106,14 @@ pub struct Board {
 
 impl Board {
     pub fn new(frame: Frame) -> Board {
+        Board::within(frame.bounds(), frame)
+    }
+
+    /// For a picture of which only this part may be marked.
+    pub fn within(limits: Rect, frame: Frame) -> Board {
         Board {
             frame,
+            limits,
             marks: Vec::new(),
             past: Vec::new(),
             future: Vec::new(),
@@ -121,7 +131,7 @@ impl Board {
         &self.marks
     }
 
-    /// Starts an arrow from its tail. Until the mouse has moved [`CLICK`] points it is a number.
+    /// Starts an arrow from its tail. Until the mouse has moved [`SMALLEST`] points it is a number.
     pub fn begin_arrow(&mut self, at: Point) {
         self.begin(at, Gesture::Arrow);
     }
@@ -170,12 +180,12 @@ impl Board {
 
     pub fn drag(&mut self, to: Point) {
         let Some(drag) = &self.drag else { return };
-        let to = self.frame.inside(to, 0.0);
+        let to = self.limits.nearest(to);
         let mut marks = drag.before.clone();
         match drag.gesture {
             Gesture::Arrow => {
                 let number = next_number(&marks);
-                marks.push(if drag.from.distance(to) < CLICK {
+                marks.push(if drag.from.distance(to) < SMALLEST {
                     Mark::Number { at: drag.from, number }
                 } else {
                     Mark::Arrow { tail: drag.from, head: to, number }
@@ -189,7 +199,7 @@ impl Board {
             }
             Gesture::Move(pick) => {
                 let mark = &mut marks[pick.index];
-                match moved(mark, pick.part, to - drag.from, &self.frame) {
+                match moved(mark, pick.part, to - drag.from, &self.limits, &self.frame) {
                     Some(new) => *mark = new,
                     None => return,
                 }
@@ -198,12 +208,17 @@ impl Board {
         self.marks = marks;
     }
 
-    /// Ends the drag as one step to undo. False if it changed nothing.
+    /// Ends the drag as one step to undo. A line, as one draws it under a word, becomes a region with
+    /// room in it; what is short both ways was not meant. False if it changed nothing.
     pub fn end(&mut self) -> bool {
         let Some(drag) = self.drag.take() else { return false };
-        let too_small = match (drag.gesture, self.marks.last()) {
+        let too_small = match (drag.gesture, self.marks.last_mut()) {
             (Gesture::Hide, Some(Mark::Hide { rect })) => too_thin(rect, SMALLEST_HIDE),
-            (Gesture::Region, Some(Mark::Region { rect, .. })) => too_thin(rect, CLICK),
+            (Gesture::Region, Some(Mark::Region { rect, .. })) => {
+                let short = rect.width.max(rect.height) < SMALLEST;
+                *rect = with_room(rect, &self.frame);
+                short
+            }
             _ => false,
         };
 
@@ -299,7 +314,7 @@ impl Board {
     fn begin(&mut self, at: Point, gesture: Gesture) {
         self.cancel();
         self.typing = None;
-        let from = self.frame.inside(at, 0.0);
+        let from = self.limits.nearest(at);
         self.drag = Some(Drag { before: self.marks.clone(), from, gesture });
         self.drag(from);
     }
@@ -319,12 +334,26 @@ fn next_number(marks: &[Mark]) -> u32 {
     numbered.count() as u32 + 1
 }
 
+/// `rect` with no side under [`SMALLEST`], around the same middle and still in the picture.
+fn with_room(rect: &Rect, frame: &Frame) -> Rect {
+    let side = |from: f32, long: f32, all: f32| {
+        if long >= SMALLEST {
+            return (from, long);
+        }
+        let from = from - (SMALLEST - long) / 2.0;
+        (from.min(all - SMALLEST).max(0.0), SMALLEST)
+    };
+    let (x, width) = side(rect.x, rect.width, frame.width());
+    let (y, height) = side(rect.y, rect.height, frame.height());
+    Rect { x, y, width, height }
+}
+
 fn too_thin(rect: &Rect, least: f32) -> bool {
     rect.width.min(rect.height) < least
 }
 
 /// `rect` with the sides that `x` and `y` name moved by `by`.
-fn pulled(rect: &Rect, x: i8, y: i8, by: Point, frame: &Frame) -> Rect {
+fn pulled(rect: &Rect, x: i8, y: i8, by: Point, limits: &Rect) -> Rect {
     let [mut low, _, mut high, _] = rect.corners();
     match x {
         -1 => low.x += by.x,
@@ -336,18 +365,19 @@ fn pulled(rect: &Rect, x: i8, y: i8, by: Point, frame: &Frame) -> Rect {
         1 => high.y += by.y,
         _ => {}
     }
-    Rect::between(frame.inside(low, 0.0), frame.inside(high, 0.0))
+    Rect::between(limits.nearest(low), limits.nearest(high))
 }
 
 /// `mark` after a drag of `by`, or None where its two ends would meet.
-fn moved(mark: &Mark, part: Part, by: Point, frame: &Frame) -> Option<Mark> {
+fn moved(mark: &Mark, part: Part, by: Point, limits: &Rect, frame: &Frame) -> Option<Mark> {
     if by == Point::default() {
         return Some(mark.clone());
     }
     let shift = |low: Point, high: Point| {
+        let (left, top) = (limits.x - low.x, limits.y - low.y);
         point(
-            by.x.clamp(-low.x, (frame.width() - high.x).max(-low.x)),
-            by.y.clamp(-low.y, (frame.height() - high.y).max(-low.y)),
+            by.x.clamp(left, (limits.x + limits.width - high.x).max(left)),
+            by.y.clamp(top, (limits.y + limits.height - high.y).max(top)),
         )
     };
     let whole = |rect: &Rect| {
@@ -360,10 +390,10 @@ fn moved(mark: &Mark, part: Part, by: Point, frame: &Frame) -> Option<Mark> {
         Mark::Hide { rect } => Mark::Hide { rect: whole(&rect) },
         Mark::Region { rect, number, ref text } => {
             let rect = match part {
-                Part::Edge { x, y } => pulled(&rect, x, y, by, frame),
+                Part::Edge { x, y } => pulled(&rect, x, y, by, limits),
                 _ => whole(&rect),
             };
-            if too_thin(&rect, CLICK) {
+            if too_thin(&rect, SMALLEST) {
                 return None;
             }
             Mark::Region { rect, number, text: text.clone() }
@@ -379,11 +409,11 @@ fn moved(mark: &Mark, part: Part, by: Point, frame: &Frame) -> Option<Mark> {
                 }
                 Part::Tail => {
                     let seen = shape::arrow_line(tail, head, frame).0;
-                    (frame.inside(seen + by, 0.0), head)
+                    (limits.nearest(seen + by), head)
                 }
-                Part::Head => (tail, frame.inside(head + by, 0.0)),
+                Part::Head => (tail, limits.nearest(head + by)),
             };
-            if tail.distance(head) < CLICK {
+            if tail.distance(head) < SMALLEST {
                 return None;
             }
             Mark::Arrow { tail, head, number }

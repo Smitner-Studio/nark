@@ -222,14 +222,16 @@ fn check_hidden(frame: Frame, start: f32) {
         [r | 128, g, b, 255]
     });
     let mut other = noise.rgba().to_vec();
-    for (_, pixel) in other.chunks_exact_mut(4).enumerate().filter(|(i, _)| touched(*i)) {
-        pixel.copy_from_slice(&[!pixel[0], !pixel[1], !pixel[2], 77]);
+    for (_, pixel) in
+        other.as_chunks_mut::<4>().0.iter_mut().enumerate().filter(|(i, _)| touched(*i))
+    {
+        *pixel = [!pixel[0], !pixel[1], !pixel[2], 77];
     }
     let other = Picture::new(frame.width_px, frame.height_px, frame.scale, other).unwrap();
 
     let hidden = render(&noise, board.marks());
     let [_, r, g, b] = INK.to_be_bytes();
-    let pairs = noise.rgba().chunks_exact(4).zip(hidden.rgba().chunks_exact(4));
+    let pairs = noise.rgba().as_chunks::<4>().0.iter().zip(hidden.rgba().as_chunks::<4>().0);
     for (i, (before, after)) in pairs.enumerate() {
         let want = if touched(i) { &[r, g, b, 255] } else { before };
         assert_eq!(after, want, "pixel {i}, scale {}, start {start}", frame.scale);

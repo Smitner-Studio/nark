@@ -5,7 +5,7 @@
 use crate::Weight;
 use crate::geometry::{Frame, Point};
 use crate::render::bands;
-use crate::text::{is_there, run, wrap};
+use crate::text::{is_there, line_width, run, wrap};
 
 /// Where a line is drawn: RGBA without holes, rows from the top.
 pub struct Canvas<'a> {
@@ -21,6 +21,9 @@ pub trait Letters {
 
 /// One line of a text, ready to be drawn at any scale.
 pub trait Line {
+    /// How wide its letters are in points, without the spaces at its end.
+    fn width(&self) -> f32;
+
     /// The left edge of the text meets the baseline of this line at `at`, in points.
     fn draw(&self, at: Point, color: u32, canvas: &mut Canvas);
 }
@@ -48,6 +51,10 @@ impl Letters for Inter {
 }
 
 impl Line for Row {
+    fn width(&self) -> f32 {
+        line_width(&self.text, self.size, Weight::Regular)
+    }
+
     fn draw(&self, at: Point, color: u32, canvas: &mut Canvas) {
         let letters = run(Weight::Regular, at, self.size, &self.text);
         bands(canvas.rgba, canvas.frame, [0, 0], |band| band.fill(&letters, color));

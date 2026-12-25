@@ -13,19 +13,20 @@ mod people;
 pub mod place;
 mod regions;
 pub mod tell;
+mod told;
 
 pub use files::{MARKED, Memory, Store};
 pub use letter::{MEDIA_TYPE, data, letter, when};
 pub use people::{List, Row};
+pub use told::next_look;
 
 use agents::{Answer, Person};
 use marks::edges::{Edges, Held, Moving};
-use marks::{Board, Frame, Mark, Part, Point, Rect, Shape, point};
+use marks::{Board, CLICK, Frame, Mark, Part, Point, Rect, Shape, point};
 use serde_json::Value;
 use std::time::{Duration, Instant};
+use told::{Fate, Told};
 
-/// A press that moves less than this, in points, is a click.
-const CLICK: f32 = 4.0;
 /// Enter does nothing for so long after the one that ended a comment.
 const NOT_TWICE: Duration = Duration::from_millis(400);
 
@@ -41,18 +42,45 @@ pub enum State {
 /// One press of the key.
 #[derive(Clone, Debug)]
 pub struct Take {
+    /// Which screen it is, by a number of the desktop's own.
+    pub screen: u32,
     pub frame: Frame,
+    /// For a practice: the one part of the screen that is a picture. No region leaves it, all of it
+    /// goes along, nobody is told of it, and it is not kept.
+    pub only: Option<Rect>,
     /// The program in front, by its name only.
     pub program: Option<String>,
     /// The moment of the key, as ISO 8601 with the offset.
     pub taken_at: String,
 }
 
+impl Take {
+    fn is_outside(&self, at: Point) -> bool {
+        self.only.is_some_and(|only| !only.contains(at))
+    }
+}
+
+/// Which pictures are not kept any longer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Forget {
+    /// This one: it was left [`KEPT_FOR`] ago. Opened again, it has another number.
+    One(u64),
+    /// The owner is away: all but what they were in the middle of.
+    Finished,
+    All,
+}
+
 #[derive(Clone, Debug)]
 pub enum Input {
+    /// The key: a picture of this screen, please. Again while the layer is up, and it goes.
     Key(Take),
-    /// The picture is in hand, or why not.
-    Picture(Result<(), String>),
+    /// The answer to [`Do::Look`]: why there may be no picture now, if there may be none.
+    Looked(Option<String>),
+    /// The picture of this number is in hand, or why not.
+    Picture {
+        number: u64,
+        got: Result<(), String>,
+    },
     /// `near` is how far from an edge, in points, a press still takes it.
     Press {
         at: Point,
@@ -98,10 +126,15 @@ pub enum Input {
     Row(usize),
     OnlyClipboard,
     ForgetProgram,
+    /// The layer is taken from the owner, who did not mean to leave: another program has the
+    /// keyboard, the screens have changed, or the layer has stood too long.
     LostKeyboard,
-    /// The key again while the layer is up, or a layer that has stood too long.
-    End,
-    OpenLast,
+    /// These screens are there now.
+    OpenLast(Vec<(u32, Frame)>),
+    /// The picture of the last letter once more, for somebody else, on the screens that are there now.
+    TellAnother(Vec<(u32, Frame)>),
+    /// Let go of pictures that are kept to be opened again.
+    Forget(Forget),
     /// All who can be told by this one of the owner's targets now.
     People {
         target: usize,
@@ -112,18 +145,37 @@ pub enum Input {
         picture: u64,
         done: bool,
     },
-    /// What became of the letter about this picture.
+    /// What became of the letter about this picture, and when, as the person's clock says it.
     Sent {
         picture: u64,
         answer: Answer,
+        at: String,
     },
+    /// Whether the letter about this picture was opened by then. None where nobody could look.
+    Opened {
+        picture: u64,
+        opened: Option<bool>,
+        at: String,
+    },
+    /// It was asked for as often as [`next_look`] says.
+    AskedEnough(u64),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Do {
-    /// Put the layer up, and fetch the picture for it.
+    /// Say whether something can be seen that must never be in a picture, on any screen, or whether
+    /// nobody can tell: [`Input::Looked`], before anything else.
+    Look,
+    /// Take the picture of the screen in [`Flow::take`], under this number, and say when it is there:
+    /// [`Input::Picture`].
+    Catch(u64),
+    /// Put the layer up on that screen.
     Show,
-    /// Put the layer up with this picture from before.
+    /// The picture of this number is the one: it goes on the layer, and its edges are looked for.
+    Hold(u64),
+    /// Ask who can be told, now and as long as the layer is up: [`Input::People`].
+    AskWho,
+    /// Put the layer up on the screen in [`Flow::take`], with this picture from before.
     ShowLast(u64),
     Redraw,
     /// A new region has come to rest here.
@@ -152,12 +204,24 @@ pub enum Do {
     },
     /// The letter has arrived.
     Told(String),
-    /// It has not, or nobody knows; why, and that the regions are still there.
-    NotTold(String),
+    /// It has not, or nobody knows; why, and that the regions are still there. With the page that says
+    /// what to do about it, if there is one.
+    NotTold(String, Option<&'static str>),
+    /// Ask whether the letter of this number was opened, as often as [`next_look`] says and as long as
+    /// [`Flow::waits_for`] names it: [`Input::Opened`], and in the end [`Input::AskedEnough`].
+    AskFor {
+        picture: u64,
+        target: usize,
+        letter: String,
+    },
+    /// Nobody has opened it. Whether somebody else can be told the same: [`Input::TellAnother`].
+    NotRead(String, bool),
     /// Take the layer away. Under which number its picture is kept, to be opened again.
     Leave {
         kept: Option<u64>,
     },
+    /// Hold no picture any more that is not kept.
+    LetGo,
     /// One short line, where it is in nobody's way.
     Say(String),
 }
@@ -259,20 +323,35 @@ enum Way {
 
 /// What the button does where nobody is told: the choice for people, and the only one without agents.
 pub const COPY: &str = "Copy as picture";
+/// What to do where a letter cannot leave this Mac.
+pub const ANOTHER_MACHINE: &str = "https://github.com/Smitner-Studio/nark/blob/main/docs/tell-an-agent.md#another-machine-in-your-own-network";
 /// So far, in points, the pointer may slip off what it shows.
 const BESIDE: f32 = 6.0;
 
 /// So many pictures are kept to be opened again: the last one, and one whose letter came back.
 const KEPT: usize = 2;
+/// And none of them for longer than this.
+pub const KEPT_FOR: Duration = Duration::from_secs(10 * 60);
+
+/// What a look at the screens was for.
+enum Looks {
+    Before(Take),
+    /// What was not there a moment ago may be in the picture.
+    After,
+}
 
 struct Kept {
     picture: u64,
     take: Take,
     board: Board,
+    /// Neither copied, told nor left on purpose: it outlives a locked screen.
+    unfinished: bool,
 }
 
 pub struct Flow {
     state: State,
+    /// The question that is open.
+    looks: Option<Looks>,
     take: Take,
     board: Board,
     picture: bool,
@@ -311,6 +390,10 @@ pub struct Flow {
     list: List,
     /// Letters on their way, with the number of the picture and whether it was copied as well.
     sending: Vec<(u64, Person, bool)>,
+    /// The last letter, if there is more to say of it than that it was taken.
+    told: Option<Told>,
+    /// The latest picture of which an answer has come.
+    answered: u64,
 }
 
 impl Flow {
@@ -318,7 +401,8 @@ impl Flow {
         let frame = Frame { width_px: 1, height_px: 1, scale: 1.0 };
         Flow {
             state: State::Waiting,
-            take: Take { frame, program: None, taken_at: String::new() },
+            looks: None,
+            take: Take { screen: 0, frame, only: None, program: None, taken_at: String::new() },
             board: Board::new(frame),
             picture: false,
             hurry: false,
@@ -341,6 +425,8 @@ impl Flow {
             first,
             list: List::default(),
             sending: Vec::new(),
+            told: None,
+            answered: 0,
         }
     }
 
@@ -373,6 +459,30 @@ impl Flow {
     /// The number of the picture that "Open the last one" opens.
     pub fn last(&self) -> Option<u64> {
         self.kept.last().map(|kept| kept.picture)
+    }
+
+    /// What is known of the last letter, in one line.
+    pub fn last_letter(&self) -> Option<String> {
+        self.told.as_ref().map(Told::line)
+    }
+
+    /// The picture whose letter is asked for by itself now, as often as [`next_look`] says.
+    pub fn waits_for(&self) -> Option<u64> {
+        let waits = |told: &&Told| told.number.is_some() && !told.is_over;
+        self.told.as_ref().filter(waits).map(|told| told.picture)
+    }
+
+    /// The last letter, if somebody who opens the menu can still ask for it: its picture, its target
+    /// and its number.
+    pub fn asks_for(&self) -> Option<(u64, usize, &str)> {
+        let told = self.told.as_ref()?;
+        Some((told.picture, told.target, told.number.as_deref()?))
+    }
+
+    /// Whether nobody has read the last letter, and somebody else can still be told the same.
+    pub fn can_tell_another(&self) -> bool {
+        let unread = |told: &&Told| matches!(told.fate, Fate::NotReadBy(_) | Fate::Refused);
+        self.told.as_ref().filter(unread).is_some_and(|told| self.keeps(told.picture))
     }
 
     pub fn is_sending(&self) -> bool {
@@ -456,6 +566,16 @@ impl Flow {
         Some(Note { index, text, written: self.writing, place })
     }
 
+    /// What goes along, once there is a region.
+    fn crop(&self) -> Option<Rect> {
+        let around = regions::around(self.marks(), self.frame())?;
+        Some(self.take.only.unwrap_or(around))
+    }
+
+    fn may_send(&self) -> bool {
+        self.can_send && self.take.only.is_none()
+    }
+
     fn button_place(&self) -> Rect {
         let top = match self.way {
             Way::Home => None,
@@ -481,9 +601,9 @@ impl Flow {
         Some(Button {
             place,
             next: self.next(),
-            crop: regions::around(self.marks(), self.frame())?,
+            crop: self.crop()?,
             program: self.take.program.as_deref(),
-            can_choose: self.can_send,
+            can_choose: self.may_send(),
             list: (self.state == State::Choosing).then_some(&self.list),
         })
     }
@@ -517,7 +637,7 @@ impl Flow {
     /// Name the likeliest. Never while Enter would already tell them: it may be on its way.
     fn suggest(&mut self) {
         let ready = !self.writing && self.count() > 0;
-        if self.can_send && !self.chosen && !ready {
+        if self.may_send() && !self.chosen && !ready {
             self.to = self.likeliest();
         }
     }
@@ -536,11 +656,29 @@ impl Flow {
     }
 
     pub fn on(&mut self, input: Input) -> Vec<Do> {
-        // These come at any time and change no state by themselves.
+        // These come at any time.
         match input {
+            Input::Looked(why_not) => return self.looked(why_not),
+            Input::Picture { number, got } => return self.pictured(number, got),
             Input::People { target, people } => return self.people(target, people),
             Input::Copied { picture, done } => return self.copied(picture, done),
-            Input::Sent { picture, answer } => return self.sent(picture, answer),
+            Input::Sent { picture, answer, at } => return self.sent(picture, answer, at),
+            Input::Opened { picture, opened, at } => return self.opened(picture, opened, at),
+            Input::AskedEnough(picture) => return self.asked_enough(picture),
+            Input::Forget(which) => {
+                self.kept.retain(|kept| match which {
+                    Forget::One(picture) => kept.picture != picture,
+                    Forget::Finished => kept.unfinished,
+                    Forget::All => false,
+                });
+                // Nobody looks at a locked screen. Whoever opens the menu later asks for the letter.
+                if let Some(told) = &mut self.told
+                    && !matches!(which, Forget::One(_))
+                {
+                    told.is_over = true;
+                }
+                return vec![Do::LetGo];
+            }
             Input::Edges { picture, edges } => {
                 // Those of a picture from before are worth nothing.
                 if picture == self.picture_number && self.state != State::Waiting {
@@ -559,23 +697,99 @@ impl Flow {
 
     fn waiting(&mut self, input: Input) -> Vec<Do> {
         match input {
+            // Of the screen nothing is in it, so there is nothing to look for.
+            Input::Key(take) if take.only.is_some() => self.start(take),
             Input::Key(take) => {
-                self.board = Board::new(take.frame);
-                self.take = take;
-                self.begin(false);
-                vec![Do::Show, Do::Redraw]
+                self.looks = Some(Looks::Before(take));
+                vec![Do::Look]
             }
-            Input::OpenLast => {
-                let Some(kept) = self.kept.pop() else { return Vec::new() };
+            Input::OpenLast(screens) => {
+                // In another size its regions would lie elsewhere.
+                let is_there =
+                    |kept: &mut Kept| screens.contains(&(kept.take.screen, kept.take.frame));
+                if self.kept.is_empty() {
+                    return Vec::new();
+                }
+                let Some(kept) = self.kept.pop_if(is_there) else {
+                    let why = "The screen of the last one is not there now, or has another size.";
+                    return vec![Do::Say(why.into())];
+                };
                 self.board = Board::new(kept.take.frame);
                 self.take = kept.take;
                 self.begin(true);
                 self.board = kept.board;
                 self.active = self.count().checked_sub(1);
-                vec![Do::ShowLast(kept.picture), Do::Redraw]
+                let mut to_do = vec![Do::ShowLast(kept.picture), Do::Redraw];
+                to_do.extend(self.can_send.then_some(Do::AskWho));
+                to_do
+            }
+            Input::TellAnother(screens) => {
+                let of_letter =
+                    |kept: &Kept| self.told.as_ref().is_some_and(|t| t.picture == kept.picture);
+                let Some(at) = self.kept.iter().position(of_letter) else { return Vec::new() };
+                let kept = self.kept.remove(at);
+                self.kept.push(kept);
+                let mut to_do = self.waiting(Input::OpenLast(screens));
+                if self.state == State::Open {
+                    to_do.extend(self.open(Input::Else { back: false }));
+                }
+                to_do
             }
             _ => Vec::new(),
         }
+    }
+
+    fn looked(&mut self, why_not: Option<String>) -> Vec<Do> {
+        match (self.looks.take(), why_not) {
+            (None, _) => Vec::new(),
+            (Some(Looks::Before(_)), Some(why)) => vec![Do::Say(why)],
+            (Some(Looks::Before(take)), None) => self.start(take),
+            (Some(Looks::After), Some(why)) => {
+                self.without_picture(format!("{why} The one just taken is thrown away."))
+            }
+            (Some(Looks::After), None) => {
+                self.picture = true;
+                let mut to_do = vec![Do::Hold(self.picture_number)];
+                to_do.extend(if self.hurry { self.finish() } else { vec![Do::Redraw] });
+                to_do
+            }
+        }
+    }
+
+    /// The picture first: what is under the pointer may be gone in a moment.
+    fn start(&mut self, take: Take) -> Vec<Do> {
+        self.board = Board::within(take.only.unwrap_or(take.frame.bounds()), take.frame);
+        self.take = take;
+        self.begin(false);
+        let mut to_do = vec![Do::Catch(self.picture_number), Do::Show, Do::Redraw];
+        to_do.extend(self.may_send().then_some(Do::AskWho));
+        to_do
+    }
+
+    fn pictured(&mut self, number: u64, got: Result<(), String>) -> Vec<Do> {
+        // One that comes late, after the layer has gone or at the next one, is nobody's.
+        if number != self.picture_number || self.state == State::Waiting || self.picture {
+            return vec![Do::LetGo];
+        }
+        match got {
+            Ok(()) => {
+                self.looks = Some(Looks::After);
+                if self.take.only.is_some() { self.looked(None) } else { vec![Do::Look] }
+            }
+            Err(why) => self.without_picture(format!("No picture: {why}.")),
+        }
+    }
+
+    /// Without a picture the regions are worth nothing.
+    fn without_picture(&mut self, why: String) -> Vec<Do> {
+        let mut to_do = vec![match self.state {
+            State::Choosing => Do::CloseFind,
+            _ => Do::CloseEdit,
+        }];
+        self.rest();
+        self.state = State::Waiting;
+        to_do.extend([Do::Leave { kept: None }, Do::Say(why)]);
+        to_do
     }
 
     fn begin(&mut self, picture: bool) {
@@ -602,17 +816,20 @@ impl Flow {
     }
 
     fn open(&mut self, input: Input) -> Vec<Do> {
+        // A hand is on the mouse, and what it draws is not there yet: nothing is sent, chosen or
+        // written before it lets go.
+        let too_soon = matches!(
+            input,
+            Input::Enter { .. }
+                | Input::Else { .. }
+                | Input::Letters(_)
+                | Input::OnlyClipboard
+                | Input::ForgetProgram
+        );
+        if too_soon && self.press.is_some() {
+            return Vec::new();
+        }
         match input {
-            Input::Picture(Ok(())) => {
-                self.picture = true;
-                return if self.hurry { self.finish() } else { vec![Do::Redraw] };
-            }
-            Input::Picture(Err(why)) => {
-                // Without a picture the regions are worth nothing.
-                self.rest();
-                self.state = State::Waiting;
-                return vec![Do::CloseEdit, Do::Leave { kept: None }, Do::Say(why)];
-            }
             Input::Hover(at) => return self.point(at),
             Input::Drag { at, free } => return self.drag(at, free),
             Input::Release { at, free } => return self.release(at, free),
@@ -695,9 +912,10 @@ impl Flow {
                 self.take.program = None;
                 vec![Do::Redraw]
             }
-            Input::Escape | Input::LostKeyboard | Input::End => {
+            Input::Escape | Input::LostKeyboard | Input::Key(_) => {
+                let unfinished = matches!(input, Input::LostKeyboard);
                 let mut to_do = self.close_text();
-                to_do.extend(self.leave());
+                to_do.extend(self.leave(unfinished));
                 to_do
             }
             _ => Vec::new(),
@@ -771,7 +989,7 @@ impl Flow {
             None => return Vec::new(),
             Some(Press::Nothing { from, .. }) => {
                 let from = *from;
-                if from.distance(at) < CLICK {
+                if from.distance(at) < CLICK || self.take.is_outside(from) {
                     return Vec::new();
                 }
                 self.board.begin_region(from);
@@ -852,11 +1070,8 @@ impl Flow {
         match self.press.take() {
             Some(Press::Drawing { from }) => {
                 // One too small to be meant is dropped by the board; it was a click all the same.
-                if self.board.end() {
-                    to_do.extend(self.landed());
-                } else if from.distance(at) < 2.0 * CLICK {
-                    to_do.extend(self.click(from));
-                }
+                let more = if self.board.end() { self.landed() } else { self.click(from) };
+                to_do.extend(more);
             }
             Some(Press::Region { index, moved: false, .. }) => {
                 self.board.cancel();
@@ -887,6 +1102,9 @@ impl Flow {
     /// A region around what is under the pointer. It is made as with a drag, so all that follows is
     /// the same.
     fn click(&mut self, at: Point) -> Vec<Do> {
+        if self.take.is_outside(at) {
+            return Vec::new();
+        }
         let found = self.edges.as_ref().and_then(|edges| edges.box_at(at));
         let r = place::clicked(found, at, self.frame());
         self.board.begin_region(point(r.x, r.y));
@@ -945,7 +1163,7 @@ impl Flow {
     }
 
     fn choose(&mut self) -> Vec<Do> {
-        if !self.can_send || self.count() == 0 {
+        if !self.may_send() || self.count() == 0 {
             return Vec::new();
         }
         self.list = List::open(&self.people, self.to.clone());
@@ -955,12 +1173,6 @@ impl Flow {
 
     fn choosing(&mut self, input: Input) -> Vec<Do> {
         match input {
-            Input::Picture(Ok(())) => self.picture = true,
-            Input::Picture(Err(_)) => {
-                let mut to_do = self.close_list();
-                to_do.extend(self.open(input));
-                return to_do;
-            }
             Input::Text(text) => self.list.look_for(&text),
             Input::Else { back } => self.list.step(!back),
             Input::Enter { held: false, at } => {
@@ -981,9 +1193,10 @@ impl Flow {
                 }
                 return to_do;
             }
-            Input::LostKeyboard | Input::End => {
+            Input::LostKeyboard | Input::Key(_) => {
+                let unfinished = matches!(input, Input::LostKeyboard);
                 let mut to_do = self.close_list();
-                to_do.extend(self.leave());
+                to_do.extend(self.leave(unfinished));
                 return to_do;
             }
             _ => return Vec::new(),
@@ -1008,8 +1221,8 @@ impl Flow {
 
     /// Do what the button says.
     fn finish(&mut self) -> Vec<Do> {
-        let Some(crop) = regions::around(self.marks(), self.frame()) else {
-            return self.leave();
+        let Some(crop) = self.crop() else {
+            return self.leave(false);
         };
         self.hurry = !self.picture;
         if self.hurry {
@@ -1021,9 +1234,13 @@ impl Flow {
         if let Some(to) = self.to.clone() {
             let picture = self.picture_number;
             self.sending.push((picture, to.clone(), false));
+            // Whatever is said by itself from now on would be taken for a word about this one.
+            if let Some(told) = &mut self.told {
+                told.is_over = true;
+            }
             to_do.push(Do::Send { picture, to, text, data });
         }
-        to_do.extend(self.leave());
+        to_do.extend(self.leave(false));
         to_do
     }
 
@@ -1063,43 +1280,98 @@ impl Flow {
     }
 
     /// The owner may be anywhere by now, even at the next picture.
-    fn sent(&mut self, picture: u64, answer: Answer) -> Vec<Do> {
-        let Some(at) = self.sending.iter().position(|(number, ..)| *number == picture) else {
+    fn sent(&mut self, picture: u64, answer: Answer, at: String) -> Vec<Do> {
+        let Some(place) = self.sending.iter().position(|(number, ..)| *number == picture) else {
             return Vec::new();
         };
-        let (_, person, copied) = self.sending.remove(at);
+        let (_, person, copied) = self.sending.remove(place);
         let name = person.name_among(&self.people);
+        let page = matches!(answer, Answer::KeptIn(_)).then_some(ANOTHER_MACHINE);
+        let (fate, number) = match &answer {
+            Answer::Taken => (Fate::Taken, None),
+            Answer::TakenAs(number) => (Fate::Taken, Some(number.clone())),
+            Answer::Unsure => (Fate::Unsure, None),
+            Answer::Refused(_) | Answer::KeptIn(_) => (Fate::Refused, None),
+        };
+        // An answer may come when a later letter is on its way, or has its own already.
+        let is_on_its_way = self.sending.iter().any(|(later, ..)| *later > picture);
+        let is_last = !is_on_its_way && picture > self.answered;
+        self.answered = self.answered.max(picture);
+        if is_last {
+            let (target, name, number) = (person.target, name.clone(), number.clone());
+            let told = Told { picture, target, name, at, number, fate, is_over: false };
+            self.told = (answer != Answer::Taken).then_some(told);
+        }
         let why = match answer {
-            Answer::Taken => {
+            Answer::Taken | Answer::TakenAs(_) => {
                 self.memory.remember(&person);
                 let copied = if copied { ", and copied as picture" } else { "" };
-                return vec![Do::Told(format!("Told {name}{copied}"))];
+                let mut to_do = vec![Do::Told(format!("Told {name}{copied}"))];
+                let target = person.target;
+                let ask = number.filter(|_| is_last);
+                to_do.extend(ask.map(|letter| Do::AskFor { picture, target, letter }));
+                return to_do;
             }
             Answer::Unsure => {
                 format!("Nobody can say whether {name} was told. Look before you try again.")
             }
             Answer::Refused(why) => format!("{name} was not told: {why}."),
+            Answer::KeptIn(why) => format!(
+                "{name} was not told: {why}. macOS may keep Nark's commands out of your own network."
+            ),
         };
         // It goes to the top, so that "Open the last one" opens this one.
         let Some(at) = self.kept.iter().position(|kept| kept.picture == picture) else {
-            return vec![Do::NotTold(why)];
+            return vec![Do::NotTold(why, page)];
         };
         let kept = self.kept.remove(at);
-        self.kept.push(kept);
-        vec![Do::NotTold(format!("{why} Nothing is lost: Open the Last One."))]
+        self.kept.push(Kept { unfinished: true, ..kept });
+        vec![Do::NotTold(format!("{why} Nothing is lost: Open the Last One."), page)]
+    }
+
+    fn opened(&mut self, picture: u64, opened: Option<bool>, at: String) -> Vec<Do> {
+        let asked = |told: &&mut Told| told.picture == picture && told.number.is_some();
+        let Some(told) = self.told.as_mut().filter(asked) else { return Vec::new() };
+        match opened {
+            Some(true) => {
+                (told.fate, told.number) = (Fate::ReadBy(at), None);
+                if !told.is_over {
+                    return vec![Do::Say(format!("{} has read it", told.name))];
+                }
+            }
+            Some(false) => told.fate = Fate::NotReadBy(at),
+            // What is known stays true, and the next one who asks may find out more.
+            None => {}
+        }
+        Vec::new()
+    }
+
+    fn asked_enough(&mut self, picture: u64) -> Vec<Do> {
+        if self.waits_for() != Some(picture) {
+            return Vec::new();
+        }
+        let is_kept = self.keeps(picture);
+        let Some(told) = &mut self.told else { return Vec::new() };
+        told.is_over = true;
+        match told.fate {
+            Fate::NotReadBy(_) => {
+                vec![Do::NotRead(format!("{} has not read it yet", told.name), is_kept)]
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// The layer goes; regions stay for "Open the last one".
-    fn leave(&mut self) -> Vec<Do> {
+    fn leave(&mut self, unfinished: bool) -> Vec<Do> {
         self.board.cancel();
         self.rest();
         self.state = State::Waiting;
-        if self.count() == 0 || !self.picture {
+        if self.count() == 0 || !self.picture || self.take.only.is_some() {
             return vec![Do::Leave { kept: None }];
         }
         let picture = self.picture_number;
         let board = std::mem::replace(&mut self.board, Board::new(self.take.frame));
-        self.kept.push(Kept { picture, take: self.take.clone(), board });
+        self.kept.push(Kept { picture, take: self.take.clone(), board, unfinished });
         while self.kept.len() > KEPT {
             // One whose letter is on its way may be needed once more.
             let on_its_way =

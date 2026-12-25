@@ -1,12 +1,13 @@
 //! Asking for the list and sending a letter: a program with its arguments as a list, never a
 //! shell, and always with an end to the waiting.
 
+use crate::apart;
 use crate::people::parse;
 use crate::settings::blank;
 use crate::{Letter, Person, Target};
 use seen::seen_in_a_line;
 use std::io::{ErrorKind, Read, Write};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -14,6 +15,10 @@ use std::time::{Duration, Instant};
 const ASK: Duration = Duration::from_secs(20);
 /// Long enough for a sender that tries again by itself while its line is away.
 const SEND: Duration = Duration::from_secs(150);
+/// Whether a letter was opened is asked again and again, so no answer is waited for long.
+const OPENED: Duration = Duration::from_secs(5);
+/// A letter's number is no longer than this.
+const LONGEST: usize = 128;
 /// What a program said is all there once it has ended. Something it left running may hold the line
 /// open for hours, and nobody waits for that.
 const LAST_WORDS: Duration = Duration::from_secs(2);
@@ -24,9 +29,13 @@ const UNSURE: i32 = 5;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Answer {
     Taken,
+    /// Taken, and [`opened`] can be asked for it by this number.
+    TakenAs(String),
     /// It may have gone or not.
     Unsure,
     Refused(String),
+    /// Refused, and macOS may have kept the command from another machine in the person's network.
+    KeptIn(String),
 }
 
 struct Ran {
@@ -66,13 +75,40 @@ pub fn send(target: &Target, to: &Person, letter: &Letter) -> Answer {
     };
     let command: Vec<_> = target.send.iter().map(fill).collect();
     match run(&command, &text, SEND) {
-        Ok(ran) if ran.code == Some(0) => Answer::Taken,
+        Ok(ran) if ran.code == Some(0) => match number(&ran.out) {
+            Some(number) if !target.opened.is_empty() => Answer::TakenAs(number),
+            _ => Answer::Taken,
+        },
         // Without a code it was ended from outside, in the middle of whatever it did.
         Ok(ran) if ran.code.is_none_or(|code| code == UNSURE) => Answer::Unsure,
-        Ok(ran) => Answer::Refused(reason(&ran)),
+        Ok(ran) => match reason(&ran) {
+            why if apart::may_be_kept_in(&why) => Answer::KeptIn(why),
+            why => Answer::Refused(why),
+        },
         Err(Failed::Begin(why)) => Answer::Refused(why),
         // It was running, so what it did is not known.
         Err(Failed::Late(_)) => Answer::Unsure,
+    }
+}
+
+/// The letter's number at the agent's side: the last line that was printed, if it is nothing else. So
+/// it can become no option of a command, no way up in a path and no second word.
+fn number(said: &str) -> Option<String> {
+    let line = said.lines().next_back().filter(|line| line.len() <= LONGEST)?;
+    let begins = line.starts_with(|c: char| c.is_ascii_alphanumeric());
+    let is_plain = line.chars().all(|c| c.is_ascii_alphanumeric() || "._:-".contains(c));
+    (begins && is_plain).then(|| line.to_owned())
+}
+
+/// Whether the letter of this number was opened. None where nobody could look.
+pub fn opened(target: &Target, letter: &str) -> Option<bool> {
+    let (program, words) = target.opened.split_first()?;
+    let words = words.iter().map(|word| word.replace("{letter}", letter));
+    let command: Vec<_> = [program.clone()].into_iter().chain(words).collect();
+    match run(&command, "", OPENED).ok()?.code {
+        Some(0) => Some(true),
+        Some(1) => Some(false),
+        _ => None,
     }
 }
 
@@ -97,12 +133,10 @@ fn reason(ran: &Ran) -> String {
 fn run(command: &[String], input: &str, limit: Duration) -> Result<Ran, Failed> {
     let (program, arguments) =
         command.split_first().ok_or(Failed::Begin("no program is named".into()))?;
-    let mut child = Command::new(program)
-        .args(arguments)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+    let mut child = apart::command(program, arguments)
+        .and_then(|mut command| {
+            command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
+        })
         .map_err(|e| Failed::Begin(format!("{program}: {e}")))?;
     let mut stdin = child.stdin.take();
     let input = input.to_owned();

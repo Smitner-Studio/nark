@@ -43,13 +43,20 @@ pub fn home() -> Option<PathBuf> {
 }
 
 fn write(name: &str, text: &str) -> io::Result<()> {
+    put(name, text, true)
+}
+
+/// `safe` waits until it is on the disk.
+fn put(name: &str, text: &str, safe: bool) -> io::Result<()> {
     let folder = home().ok_or(io::ErrorKind::NotFound)?;
     fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder)?;
     let (new, file) = (folder.join(format!("{name}.new")), folder.join(name));
     let mut options = fs::OpenOptions::new();
     let mut out = options.write(true).create(true).truncate(true).mode(0o600).open(&new)?;
     out.write_all(text.as_bytes())?;
-    out.sync_all()?;
+    if safe {
+        out.sync_all()?;
+    }
     fs::rename(new, file)
 }
 
@@ -97,9 +104,12 @@ fn text(list: &[Program]) -> String {
     text + &format!("end\t{}\n", list.len())
 }
 
-/// Whether the layer is up or a letter is on its way, with the number of this process.
+/// Whether the layer is up or a letter is on its way, with the number of this process. It comes
+/// between the key and the picture, so it does not wait for the disk, which can take a tenth of a
+/// second. If the power fails, this process is gone as well.
 pub fn note_state(busy: bool) -> io::Result<()> {
-    write("state", &format!("{} {}\n", std::process::id(), if busy { "busy" } else { "idle" }))
+    let text = format!("{} {}\n", std::process::id(), if busy { "busy" } else { "idle" });
+    put("state", &text, false)
 }
 
 /// macOS was asked for the permission. If a later start still has none, the switch that macOS shows
@@ -111,6 +121,11 @@ pub fn note_asked() {
 
 pub fn has_asked() -> bool {
     home().is_some_and(|home| home.join("asked").exists())
+}
+
+/// For the first start that has the permission: true if macOS was asked for it, and that is over now.
+pub fn forget_asked() -> bool {
+    home().is_some_and(|home| fs::remove_file(home.join("asked")).is_ok())
 }
 
 /// scripts/install.sh keeps the version before in here, so there was one.
@@ -138,13 +153,27 @@ fn describe(app: &NSRunningApplication) -> Program {
     Program { id, name }
 }
 
-/// The ordinary programs that run now, by name, without this one.
+/// Whether a person put this program on the Mac: it is none of macOS's own, and no part of another.
+fn was_installed(path: &str) -> bool {
+    let of_macos = ["/System/", "/Library/", "/usr/"].iter().any(|place| path.starts_with(place));
+    let apps = path.split('/').filter(|part| part.ends_with(".app"));
+    !of_macos && apps.count() == 1
+}
+
+/// The programs that run now and may show something, by name, without this one: those with an icon
+/// in the Dock, and those that live in the menu bar, as some password managers do.
 pub fn running() -> Vec<Program> {
     let me = std::process::id() as i32;
     let mut list = Vec::new();
     for app in NSWorkspace::sharedWorkspace().runningApplications() {
         let program = describe(&app);
-        if app.activationPolicy() == NSApplicationActivationPolicy::Regular
+        let path = || app.bundleURL().and_then(|url| url.path()).map(|path| path.to_string());
+        let is_shown = match app.activationPolicy() {
+            NSApplicationActivationPolicy::Regular => true,
+            NSApplicationActivationPolicy::Accessory => path().is_some_and(|p| was_installed(&p)),
+            _ => false,
+        };
+        if is_shown
             && app.processIdentifier() != me
             && !program.name.is_empty()
             && !list.contains(&program)
@@ -296,4 +325,25 @@ pub fn check() -> Result<(), String> {
         return Err("a program that is not ticked is taken for a ticked one".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_a_person_installed_is_offered_from_the_menu_bar() {
+        for path in ["/Applications/Vault.app", "/Users/you/Applications/Sub/Vault.app"] {
+            assert!(was_installed(path), "{path}");
+        }
+        for path in [
+            "/System/Library/CoreServices/ControlCenter.app",
+            "/System/Applications/Mail.app",
+            "/Library/Input Methods/Letters.app",
+            "/Applications/Browser.app/Contents/Frameworks/Browser Helper.app",
+            "/opt/tools/bin/agent",
+        ] {
+            assert!(!was_installed(path), "{path}");
+        }
+    }
 }

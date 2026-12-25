@@ -4,6 +4,7 @@ use crate::look::{self, Face, color};
 use marks::{Point, Rect, Shape, lines_outlines, text_outlines};
 use objc2::rc::Retained;
 use objc2_app_kit::{NSBezierPath, NSFont, NSGraphicsContext, NSStringDrawing, NSView};
+use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGBitmapContextCreateImage, CGColorSpace, CGContext, CGImage,
     CGImageAlphaInfo, kCGColorSpaceSRGB,
@@ -154,25 +155,34 @@ pub fn tag(tag: &flow::Tag, pose: Pose) {
     CGContext::restore_g_state(cg);
 }
 
-/// What a view shows now, as a picture in the very same colours: the picture AppKit makes by itself
-/// has those of the screen, and is a shade off.
-pub fn picture_of(view: &NSView) -> Option<Retained<CGImage>> {
-    let size = view.bounds().size;
-    let scale = view.window().map_or(2.0, |window| window.backingScaleFactor());
-    let px = |side: f64| (side * scale).ceil().max(1.0) as usize;
+/// Clear, and as large as this in pixels.
+pub fn sheet(width: usize, height: usize) -> Option<CFRetained<CGContext>> {
     // SAFETY: a constant string of the system, and the context makes its own memory.
-    let context = unsafe {
+    unsafe {
         let space = CGColorSpace::with_name(Some(kCGColorSpaceSRGB))?;
         CGBitmapContextCreate(
             std::ptr::null_mut(),
-            px(size.width),
-            px(size.height),
+            width,
+            height,
             8,
             0,
             Some(&space),
             CGImageAlphaInfo::PremultipliedLast.0,
         )
-    }?;
+    }
+}
+
+/// What a view shows now, as a picture in the very same colours: the picture AppKit makes by itself
+/// has those of the screen, and is a shade off.
+pub fn picture_of(view: &NSView) -> Option<Retained<CGImage>> {
+    picture_at(view, view.window().map_or(2.0, |window| window.backingScaleFactor()))
+}
+
+/// The same with so many pixels to a point.
+pub fn picture_at(view: &NSView, scale: f64) -> Option<Retained<CGImage>> {
+    let size = view.bounds().size;
+    let px = |side: f64| (side * scale).ceil().max(1.0) as usize;
+    let context = sheet(px(size.width), px(size.height))?;
     CGContext::scale_ctm(Some(&context), scale, scale);
     let into = NSGraphicsContext::graphicsContextWithCGContext_flipped(&context, false);
     view.displayRectIgnoringOpacity_inContext(view.bounds(), &into);

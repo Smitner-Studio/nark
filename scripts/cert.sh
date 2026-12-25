@@ -76,8 +76,5 @@ if ! /usr/bin/security add-trusted-cert -r trustRoot -p codeSign -k "$keychain" 
 fi
 
 there || { echo "cert: macOS does not list the certificate as valid for signing" >&2; exit 1; }
-# What an ad hoc build was allowed does not carry over, but would still show as allowed.
-/usr/bin/tccutil reset ScreenCapture "$id" > /dev/null 2>&1 || true
-rm -f "$HOME/Library/Application Support/Nark/asked"
 echo "cert: ok; macOS asks once more whether Nark may record the screen, for the last time"
 sign_and_install

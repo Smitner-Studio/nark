@@ -15,12 +15,14 @@ You write one small file, `~/Library/Application Support/Nark/agents.json`. Find
 }
 ```
 
-Write your own name for `you`: no shell reads the line, so `~` and `$HOME` mean nothing in it. **Quit
-Nark and open it again** after every change. If something is wrong with the file, its window says so.
+Write your home folder for `/Users/you` (`echo $HOME` says it): no shell reads the line, so `~` and `$HOME`
+mean nothing in it. **Quit Nark and open it again** after every change. If something is wrong with the file,
+its window says so.
 
-**Name only what you would trust with your screen.** To macOS the command, and whatever it starts, is a
-part of Nark: it can record the screen without being asked. And any program that runs as you can write
-this file.
+**Name only what you would trust with your pictures.** The command gets each one you tell it, and what
+you wrote. Nark's permission to record the screen it does not get: Nark starts it as a program of its
+own, and macOS judges it by itself. But any program that runs as you can write this file, and name
+itself in it.
 
 **The button now says "Tell Robin", and Enter does that.** It copies the picture as well. Tab offers
 "Copy as picture" in its place, and Command+C copies and tells nobody. The hat in the menu bar says
@@ -51,8 +53,31 @@ long work in the background. With anything else it shows the last line the comma
 mkdir -p "$HOME/for-robin"
 folder=$(mktemp -d "$HOME/for-robin/$(date +%Y-%m-%d-%H%M%S)-XXXX")
 cat > "$folder/letter.txt"
-cp "$1" "$2" "$folder/"
+cp "$@" "$folder/"
 ```
+
+## Whether it was read
+
+"Told Robin" means that your command has ended well. If your agent's side can say whether a letter was
+opened, Nark asks it and says so: "Robin has read it", and the menu keeps the time. A second command does
+that. This one looks whether Robin has put the letter's folder into `read`:
+
+```json
+{
+  "agent": "Robin",
+  "send": ["/bin/sh", "/Users/you/tell-robin.sh", "{picture.png}", "{marks.json}"],
+  "opened": ["/bin/test", "-e", "/Users/you/for-robin/read/{letter}"]
+}
+```
+
+`{letter}` stands for the last line that `send` printed: let it end with the letter's name or number, here
+with `basename "$folder"`. It may have 128 letters, digits and `.`, `_`, `:` and `-`, and begins with a
+letter or a digit; if the line is anything else, nobody asks. `opened` ends with 0 for yes and 1 for not yet.
+Anything else means that nobody could look, and Nark says nothing of it.
+
+It asks after two seconds, every five in the first minute, then every twenty. After five minutes it says
+that Robin has not read it yet, offers to tell somebody else the same, and asks again only when you open
+the menu.
 
 ## Claude Code, in the background
 
@@ -134,14 +159,29 @@ there. For example, with a small program that carries letters between agents:
 ```
 
 - `ask` prints a list like `[{"name": "front-desk", "ref": "a1", "host": "my-mac"}]`. Every row needs
-  all three; `ref` tells two of one name apart. A row with `"self": true` is not shown.
+  all three; `ref` tells two of one name apart. A row with `"self": true` is not shown, nor one whose name
+  or `ref` begins with a dash or holds signs that nobody sees: your program would get something else than
+  you read. If no list comes, the menu says why.
 - `{to}` in `send` becomes `front-desk [a1]`.
 - `here` names the hosts that can open a file on this Mac. The others are shown, but cannot be picked.
 - `leave_out` hides names, `first` is offered until you have told somebody, `call` gives a name to show.
 
+## Another machine in your own network
+
+A command that Nark starts may not reach one by itself: macOS may keep such a program out of your own network
+without asking you, and the command then says "No route to host". Two ways lead there:
+
+- Hand the letter to something that runs on this Mac already and may go there: a mail program, a synced
+  folder, or a script that you started in the Terminal.
+- Use the address the other machine has in a private network such as Tailscale. macOS does not count that
+  as your own network.
+
+The internet is open to it as ever.
+
 ## What is kept
 
 In the folder of `agents.json`: whom you told last, and for seven days what was meant for them, whether
-they got it or not. Nark clears that away at its start and every six hours while it runs. What your
-agent does with it, and where it sends it, is up to your agent: Claude Code sends what it reads to
-Anthropic.
+they got it or not. Nark clears that away at its start and every six hours while it runs. The name or
+number of the last letter, for the question whether it was read, stays in memory until the next letter or
+until Nark ends. What your agent does with it, and where it sends it, is up to your agent: Claude Code
+sends what it reads to Anthropic.

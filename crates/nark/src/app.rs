@@ -7,39 +7,45 @@ use crate::finish::{self, Finished};
 use crate::hotkey::{self, Key};
 use crate::layer::{self, Layer};
 use crate::look::{self, Face, color, font};
+use crate::outside::{Mac, Outside, Work};
+use crate::practice::{self, Practice};
 use crate::teller::Teller;
 use crate::{guard, log};
 use agents::{Answer, Letter, Person, Target};
-use dispatch2::DispatchQueue;
-use flow::{Do, Flow, Input, State, Store, Take};
-use marks::Origin;
+use dispatch2::{DispatchQueue, DispatchTime};
+use flow::{Do, Flow, Forget, Input, KEPT_FOR, State, Store, Take};
+use marks::{Frame, Origin, Rect};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, class, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSAppearanceNameDarkAqua, NSApplication,
     NSApplicationActivationPolicy, NSApplicationDelegate, NSBackingStoreType, NSButton,
-    NSControlStateValueOff, NSControlStateValueOn, NSEvent, NSEventMask, NSEventModifierFlags,
-    NSLayoutAttribute, NSMenu, NSMenuDelegate, NSMenuItem, NSPopover, NSPopoverBehavior,
-    NSRunningApplication, NSScreen, NSStackView, NSStatusBar, NSStatusItem, NSTextField,
-    NSTextInputContextKeyboardSelectionDidChangeNotification, NSUserInterfaceLayoutOrientation,
-    NSVariableStatusItemLength, NSView, NSViewController, NSWindow, NSWindowCollectionBehavior,
-    NSWindowStyleMask, NSWorkspace, NSWorkspaceApplicationKey,
-    NSWorkspaceDidActivateApplicationNotification,
+    NSControlSize, NSControlStateValueOff, NSControlStateValueOn, NSEvent, NSEventMask,
+    NSEventModifierFlags, NSLayoutAttribute, NSMenu, NSMenuDelegate, NSMenuItem, NSPopover,
+    NSPopoverBehavior, NSRunningApplication, NSScreen, NSStackView, NSStatusBar, NSStatusItem,
+    NSTextField, NSTextInputContextKeyboardSelectionDidChangeNotification,
+    NSUserInterfaceLayoutOrientation, NSVariableStatusItemLength, NSView, NSViewController,
+    NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
+    NSWorkspaceApplicationKey, NSWorkspaceDidActivateApplicationNotification,
+    NSWorkspaceScreensDidSleepNotification, NSWorkspaceSessionDidResignActiveNotification,
+    NSWorkspaceWillSleepNotification,
 };
 use objc2_core_graphics::{CGPreflightScreenCaptureAccess, CGRequestScreenCaptureAccess};
 use objc2_foundation::{
-    NSArray, NSBundle, NSDate, NSEdgeInsets, NSISO8601DateFormatOptions, NSISO8601DateFormatter,
-    NSNotification, NSNotificationCenter, NSPoint, NSRect, NSRectEdge, NSSize, NSString,
-    NSTimeZone,
+    NSArray, NSBundle, NSDate, NSDistributedNotificationCenter, NSEdgeInsets,
+    NSISO8601DateFormatOptions, NSISO8601DateFormatter, NSNotification, NSNotificationCenter,
+    NSNotificationSuspensionBehavior, NSPoint, NSRect, NSRectEdge, NSSize, NSString, NSTimeZone,
+    NSURL,
 };
 use serde_json::Value;
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, Ref, RefCell};
+use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 const WIDE: f64 = 460.0;
@@ -51,10 +57,23 @@ const NOTICE: Duration = Duration::from_secs(4);
 const NOT_TOLD: Duration = Duration::from_secs(20);
 /// The list of agents is asked for again while the layer is up.
 const ASK_AGAIN: Duration = Duration::from_secs(30);
+/// So long macOS may take for a picture. Until then the layer lies over the screen and holds nothing.
+const TOO_LONG: Duration = Duration::from_secs(10);
+/// So many letters of a reason fit into the menu.
+const MENU_WIDE: usize = 60;
 /// The first moments after the key belong to the layer and the picture.
 const AFTER_KEY: Duration = Duration::from_millis(400);
 /// Takes the permission of an earlier build away, so that macOS asks for this one.
 const FORGET: &str = "tccutil reset ScreenCapture studio.smitner.nark";
+
+/// What a notice at the menu bar offers to do.
+#[derive(Clone, Copy)]
+pub enum More {
+    /// To open this page.
+    Page(&'static str),
+    /// To tell somebody else the same.
+    Another,
+}
 
 /// What the small window tells; the self-test makes its own.
 struct Facts {
@@ -65,15 +84,21 @@ struct Facts {
     had_another: bool,
 }
 
-struct Ivars {
+pub struct Ivars {
+    outside: Box<dyn Outside>,
     flow: RefCell<Flow>,
     /// One for each screen, made beforehand.
     layers: RefCell<Vec<Rc<Layer>>>,
     /// The one that is shown now, or was last.
     up: RefCell<Option<Rc<Layer>>>,
     image: RefCell<Option<Image>>,
-    /// The pictures that can be opened again, with their numbers and those of their screens.
-    kept: RefCell<Vec<(u64, Image, u32)>>,
+    /// The one that has come and waits for the second look, by its number in the flow.
+    caught: RefCell<Option<(u64, Image)>>,
+    /// Those that can be opened again, the same way.
+    kept: RefCell<Vec<(u64, Image)>>,
+    /// When the key went down, and how long the look at what is open took, in milliseconds.
+    began: Cell<Option<Instant>>,
+    looked: Cell<u64>,
     /// The picture that is being made ready for a letter.
     finished: RefCell<Option<Receiver<Option<Finished>>>>,
     teller: OnceCell<Teller>,
@@ -84,15 +109,24 @@ struct Ivars {
     never: RefCell<Option<Vec<Program>>>,
     /// Empty where Nark only copies.
     targets: Arc<[Target]>,
+    /// The lists that do not answer, by the place of their target, and why.
+    silent: RefCell<BTreeMap<usize, String>>,
     store: Option<Store>,
     item: OnceCell<Retained<NSStatusItem>>,
     notice: RefCell<Option<Retained<NSPopover>>>,
+    /// What the button in that one opens.
+    page: Cell<Option<&'static str>>,
+    /// The line about the last letter in the menu that is open, or was last.
+    letter: RefCell<Option<Retained<NSMenuItem>>>,
     window: RefCell<Option<Retained<NSWindow>>>,
     has_key: Cell<bool>,
     allowed: Cell<bool>,
     asked: Cell<bool>,
     /// An earlier start of the app has asked macOS already.
     asked_before: Cell<bool>,
+    practice: RefCell<Practice>,
+    /// The made-up page while the small window shows it.
+    made_up: RefCell<Option<Retained<NSView>>>,
     note: RefCell<String>,
     choosing: Cell<bool>,
     ticked: RefCell<Vec<Program>>,
@@ -100,15 +134,20 @@ struct Ivars {
     offered: RefCell<Vec<Program>>,
 }
 
-/// Counts the presses of the key, so that nothing late lands on the next one.
-static TURN: AtomicU64 = AtomicU64::new(0);
+/// Adds an entry to the menu: its title, what it does, its key, and whether it can be chosen.
+type Add<'a> = dyn Fn(&str, Option<Sel>, &str, bool) -> Retained<NSMenuItem> + 'a;
+
+/// The number of the picture that is open or was last, for whoever asks from another thread.
+static OPEN: AtomicU64 = AtomicU64::new(0);
+/// The picture of the letter that is asked for by itself now, or 0.
+static ASKED_FOR: AtomicU64 = AtomicU64::new(0);
 
 define_class!(
     // SAFETY: NSObject asks nothing of a subclass, and `App` has no `Drop`.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[ivars = Ivars]
-    struct App;
+    pub struct App;
 
     unsafe impl NSObjectProtocol for App {}
 
@@ -132,7 +171,7 @@ define_class!(
 
         #[unsafe(method(applicationDidChangeScreenParameters:))]
         fn did_change_screens(&self, _notification: &NSNotification) {
-            self.feed(Input::End);
+            self.feed(Input::LostKeyboard);
             self.make_layers();
             if self.allowed() {
                 capture::warm();
@@ -174,6 +213,23 @@ define_class!(
             }
         }
 
+        #[unsafe(method(tellAnother:))]
+        fn tell_another(&self, _sender: Option<&AnyObject>) {
+            if let Some(notice) = self.ivars().notice.take() {
+                notice.close();
+            }
+            let screens = self.screens();
+            self.feed(Input::TellAnother(screens));
+        }
+
+        #[unsafe(method(openPage:))]
+        fn open_page(&self, _sender: Option<&AnyObject>) {
+            let page = self.ivars().page.get();
+            if let Some(url) = page.and_then(|page| NSURL::URLWithString(&NSString::from_str(page))) {
+                NSWorkspace::sharedWorkspace().openURL(&url);
+            }
+        }
+
         #[unsafe(method(again:))]
         fn again(&self, sender: Option<&AnyObject>) {
             if let Err(e) = open_again() {
@@ -194,13 +250,22 @@ define_class!(
             }
         }
 
+        #[unsafe(method(practise:))]
+        fn practise(&self, _sender: Option<&AnyObject>) {
+            *self.ivars().practice.borrow_mut() = Practice::Page;
+            self.ivars().choosing.set(false);
+            self.show_window();
+        }
+
         #[unsafe(method(openWindow:))]
         fn open_window(&self, _sender: Option<&AnyObject>) {
+            self.ivars().practice.take();
             self.show_window();
         }
 
         #[unsafe(method(askMacOS:))]
         fn ask_macos(&self, _sender: Option<&AnyObject>) {
+            self.ivars().practice.take();
             self.ivars().asked.set(true);
             clients::note_asked();
             CGRequestScreenCaptureAccess();
@@ -227,6 +292,8 @@ define_class!(
                     ivars.choosing.set(false);
                     *ivars.never.borrow_mut() = clients::load();
                     self.note("");
+                    // What has come onto the list may be on any of them.
+                    self.feed(Input::Forget(Forget::All));
                 }
                 Err(e) => self.note(&format!("The list could not be saved: {e}")),
             }
@@ -255,6 +322,13 @@ define_class!(
                 self.feed(Input::LostKeyboard);
             }
         }
+
+        #[unsafe(method(ownerWent:))]
+        fn owner_went(&self, _notification: &NSNotification) {
+            // First out of what is open: only then it is one that they were in the middle of.
+            self.feed(Input::LostKeyboard);
+            self.feed(Input::Forget(Forget::Finished));
+        }
     }
 );
 
@@ -267,13 +341,42 @@ fn app() -> Option<Retained<App>> {
     APP.with_borrow(Clone::clone)
 }
 
+type Later = Box<dyn FnOnce(&App) + Send>;
+
+/// What was put off, where no run loop brings it: in the self-test.
+static PUT_OFF: Mutex<Option<VecDeque<Later>>> = Mutex::new(None);
+
 /// Do something with the app on the main thread, after what runs there now.
-fn later(work: impl FnOnce(&App) + Send + 'static) {
+pub fn later(work: impl FnOnce(&App) + Send + 'static) {
+    if let Ok(mut put_off) = PUT_OFF.lock()
+        && let Some(put_off) = &mut *put_off
+    {
+        return put_off.push_back(Box::new(work));
+    }
     DispatchQueue::main().exec_async(move || {
         if let Some(app) = app() {
             work(&app);
         }
     });
+}
+
+/// Lets go of a picture once it has been kept long enough: by the clock on the wall, which runs on
+/// while the Mac sleeps.
+fn keep_for_a_while(picture: u64) {
+    let then = DispatchTime::WALLTIME_NOW.time(KEPT_FOR.as_nanos() as i64);
+    let forget = move || {
+        if let Some(app) = app() {
+            app.feed(Input::Forget(Forget::One(picture)));
+        }
+    };
+    DispatchQueue::main().after(then, forget).expect("ten minutes from now is a time");
+}
+
+/// What the mouse and the keyboard do on a layer.
+fn on_layer(input: Input) {
+    if let Some(app) = app() {
+        app.feed(input);
+    }
 }
 
 fn on_key(key: Key, ago: f64) {
@@ -283,6 +386,27 @@ fn on_key(key: Key, ago: f64) {
             Key::Escape => app.feed(Input::Escape),
         }
     }
+}
+
+/// Ask once whether the letter about this picture was opened, and tell the flow. One question at a
+/// time, whoever asks.
+fn ask_for(target: &Target, picture: u64, letter: &str) -> Option<bool> {
+    static ASKING: Mutex<()> = Mutex::new(());
+    let _alone = ASKING.lock();
+    let opened = agents::opened(target, letter);
+    later(move |app| {
+        app.feed(Input::Opened { picture, opened, at: clock() });
+        let line = app.ivars().flow.borrow().last_letter();
+        if let (Some(item), Some(line)) = (&*app.ivars().letter.borrow(), line) {
+            item.setTitle(&NSString::from_str(&line));
+        }
+    });
+    opened
+}
+
+/// The hour and the minute, as the owner's clock says it.
+fn clock() -> String {
+    time_now().get(11..16).unwrap_or_default().to_owned()
 }
 
 /// This moment as ISO 8601, with the offset of the owner's clock.
@@ -349,8 +473,8 @@ pub fn stay_awake() {
     std::mem::forget(held);
 }
 
-fn millis(since: Instant) -> u128 {
-    since.elapsed().as_millis()
+fn millis(since: Instant) -> u64 {
+    since.elapsed().as_millis() as u64
 }
 
 pub fn run(main: MainThreadMarker) {
@@ -362,7 +486,7 @@ pub fn run(main: MainThreadMarker) {
             (Vec::new(), Some(format!("No agent can be told: agents.json is not in order, {why}.")))
         }
     };
-    let this = App::new(targets, main);
+    let this = App::new(targets, Box::new(Mac), main);
     if let Some(wrong) = wrong {
         this.note(&wrong);
     }
@@ -383,9 +507,18 @@ fn targets() -> Result<Vec<Target>, String> {
     agents::read(&text)
 }
 
+/// Where this lies on the screens. None while it is in no window.
+fn place_of(view: &NSView) -> Option<NSRect> {
+    let window = view.window()?;
+    Some(window.convertRectToScreen(view.convertRect_toView(view.bounds(), None)))
+}
+
 /// A state of the small window, for the self-test.
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 pub struct Shown {
+    pub practice: Practice,
+    /// Another program has the key.
+    pub no_key: bool,
     pub allowed: bool,
     pub asked: bool,
     pub asked_before: bool,
@@ -394,10 +527,11 @@ pub struct Shown {
 
 /// For the self-test: the small window with made-up programs and off the screen.
 pub fn small_window(shown: Shown, main: MainThreadMarker) -> Retained<NSWindow> {
-    let this = App::new(Vec::new(), main);
+    let this = App::new(Vec::new(), Box::new(Mac), main);
     let window = this.new_window();
     *this.ivars().window.borrow_mut() = Some(window.clone());
-    this.ivars().has_key.set(true);
+    this.ivars().has_key.set(!shown.no_key);
+    *this.ivars().practice.borrow_mut() = shown.practice;
     this.ivars().asked.set(shown.asked);
     this.ivars().asked_before.set(shown.asked_before);
     this.ivars().choosing.set(shown.choosing);
@@ -410,22 +544,33 @@ pub fn small_window(shown: Shown, main: MainThreadMarker) -> Retained<NSWindow> 
     window
 }
 
-/// For the self-test: whether presses in other programs are heard at rest, after the key, and after
-/// Esc. This app has no layers, so nothing is shown.
-pub fn hears_presses(take: Take, main: MainThreadMarker) -> [bool; 3] {
-    let this = App::new(Vec::new(), main);
-    let heard = || this.ivars().presses.borrow().is_some();
-    let rest = heard();
-    this.feed(Input::Key(take));
-    let up = heard();
-    this.feed(Input::Escape);
-    [rest, up, heard()]
+/// For the self-test and the film: the app itself, with this one layer in the place of the screens.
+/// It has no menu and no key, and what it puts off waits for [`App::catch_up`].
+pub fn stand_in(
+    targets: Vec<Target>,
+    layer: Layer,
+    outside: Box<dyn Outside>,
+    main: MainThreadMarker,
+) -> Retained<App> {
+    if let Ok(mut put_off) = PUT_OFF.lock() {
+        *put_off = Some(VecDeque::new());
+    }
+    let this = App::new(targets, outside, main);
+    this.ivars().layers.borrow_mut().push(Rc::new(layer));
+    layer::set_hearer(on_layer);
+    APP.set(Some(this.clone()));
+    this
 }
 
 /// For the self-test: the notice at the menu bar, in a window that is never shown.
-pub fn notice_window(words: &str, main: MainThreadMarker) -> Retained<NSWindow> {
-    let window = App::new(Vec::new(), main).new_window();
-    let notice = notice(words, main);
+pub fn notice_window(
+    words: &str,
+    more: Option<More>,
+    main: MainThreadMarker,
+) -> Retained<NSWindow> {
+    let this = App::new(Vec::new(), Box::new(Mac), main);
+    let window = this.new_window();
+    let notice = this.notice(words, more);
     window.setContentView(Some(&notice));
     window.setContentSize(notice.fittingSize());
     window
@@ -470,30 +615,43 @@ fn entry(
 }
 
 impl App {
-    fn new(targets: Vec<Target>, main: MainThreadMarker) -> Retained<App> {
+    fn new(
+        targets: Vec<Target>,
+        outside: Box<dyn Outside>,
+        main: MainThreadMarker,
+    ) -> Retained<App> {
         let store = clients::home().map(Store::new);
         let memory = store.as_ref().map(|store| store.memory(&targets)).unwrap_or_default();
         let first = targets.iter().find_map(|target| Some((target.place, target.first.clone()?)));
         let this = App::alloc(main).set_ivars(Ivars {
+            outside,
             flow: RefCell::new(Flow::new(!targets.is_empty(), first, memory)),
             layers: RefCell::default(),
             up: RefCell::default(),
             image: RefCell::default(),
+            caught: RefCell::default(),
             kept: RefCell::default(),
+            began: Cell::default(),
+            looked: Cell::default(),
             finished: RefCell::default(),
             teller: OnceCell::new(),
             presses: RefCell::default(),
             said_busy: Cell::default(),
             never: RefCell::default(),
             targets: targets.into(),
+            silent: RefCell::default(),
             store,
             item: OnceCell::new(),
             notice: RefCell::default(),
+            page: Cell::default(),
+            letter: RefCell::default(),
             window: RefCell::default(),
             has_key: Cell::default(),
             allowed: Cell::default(),
             asked: Cell::default(),
             asked_before: Cell::new(clients::has_asked()),
+            practice: RefCell::default(),
+            made_up: RefCell::default(),
             note: RefCell::default(),
             choosing: Cell::default(),
             ticked: RefCell::default(),
@@ -505,11 +663,7 @@ impl App {
 
     fn start(&self) {
         let ivars = self.ivars();
-        layer::set_hearer(|input| {
-            if let Some(app) = app() {
-                app.feed(input);
-            }
-        });
+        layer::set_hearer(on_layer);
         self.menu_bar();
         *ivars.never.borrow_mut() = clients::load();
         ivars.has_key.set(hotkey::register(on_key));
@@ -533,17 +687,22 @@ impl App {
             });
         }
         self.ask_people(Duration::ZERO);
+        let has_none = clients::count() == 0;
+        if has_none && !allowed && !ivars.asked_before.get() {
+            *ivars.practice.borrow_mut() = Practice::Page;
+        }
         if ivars.never.borrow().is_none() {
             self.note("Your list of programs cannot be read. Please choose them anew.");
             self.choose();
             self.show_window();
-        } else if !allowed || !ivars.note.borrow().is_empty() || clients::count() == 0 {
+        } else if !allowed || clients::forget_asked() || has_none || !ivars.note.borrow().is_empty()
+        {
             self.show_window();
         }
     }
 
     fn watch(&self) {
-        // SAFETY: both actions take the notification, and the app lives to the end.
+        // SAFETY: each action takes the notification, and the app lives to the end.
         unsafe {
             NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
                 self,
@@ -551,12 +710,25 @@ impl App {
                 Some(NSTextInputContextKeyboardSelectionDidChangeNotification),
                 None,
             );
-            NSWorkspace::sharedWorkspace().notificationCenter().addObserver_selector_name_object(
-                self,
-                sel!(programCame:),
-                Some(NSWorkspaceDidActivateApplicationNotification),
-                None,
-            );
+            let workspace = NSWorkspace::sharedWorkspace().notificationCenter();
+            for (action, what) in [
+                (sel!(programCame:), NSWorkspaceDidActivateApplicationNotification),
+                (sel!(ownerWent:), NSWorkspaceWillSleepNotification),
+                (sel!(ownerWent:), NSWorkspaceScreensDidSleepNotification),
+                (sel!(ownerWent:), NSWorkspaceSessionDidResignActiveNotification),
+            ] {
+                workspace.addObserver_selector_name_object(self, action, Some(what), None);
+            }
+            // It is in no header, and the only word there is of a locked screen. At once: else it
+            // would wait until Nark is the program in front, and Nark hardly ever is.
+            NSDistributedNotificationCenter::defaultCenter()
+                .addObserver_selector_name_object_suspensionBehavior(
+                    self,
+                    sel!(ownerWent:),
+                    Some(&NSString::from_str("com.apple.screenIsLocked")),
+                    None,
+                    NSNotificationSuspensionBehavior::DeliverImmediately,
+                );
         }
     }
 
@@ -597,55 +769,110 @@ impl App {
     fn key(&self, ago: f64) {
         let began = Instant::now().checked_sub(Duration::from_secs_f64(ago.clamp(0.0, 5.0)));
         let began = began.unwrap_or_else(Instant::now);
-        let ivars = self.ivars();
-        if *ivars.flow.borrow().state() != State::Waiting {
-            return self.feed(Input::End);
+        if let Some(page) = self.page() {
+            return self.practise_on(&page);
         }
-        let Some(never) = ivars.never.borrow().clone() else {
+        if self.ivars().never.borrow().is_none() {
             self.choose();
             return self.show_window();
-        };
+        }
         if !self.allowed() {
             return self.show_window();
         }
-        if let Some(why) = why_not(&never) {
-            return self.say(&why);
-        }
-        let checked = millis(began);
         let mouse = NSEvent::mouseLocation();
         let Some(layer) = self.layer_at(mouse) else {
             return self.say("No picture: macOS does not say where the pointer is.");
         };
         let program = NSWorkspace::sharedWorkspace().frontmostApplication();
         let take = Take {
+            screen: layer.display,
             frame: layer.frame,
+            only: None,
             program: program
                 .and_then(|p| p.localizedName())
                 .map(|name| seen::seen_in_a_line(&name.to_string())),
             taken_at: time_now(),
         };
-        let turn = TURN.fetch_add(1, SeqCst) + 1;
-        let frame = layer.frame;
-        let display = layer.display;
-        *ivars.up.borrow_mut() = Some(layer);
+        self.ivars().began.set(Some(began));
         self.feed(Input::Key(take));
-        let shown = millis(began);
-        capture::take(
-            display,
-            frame.width_px as usize,
-            frame.height_px as usize,
+    }
+
+    /// Has the picture taken of the screen where the layer comes up, and says when it is there.
+    fn catch(&self, number: u64, layer: &Layer) {
+        let began = self.ivars().began.get().unwrap_or_else(Instant::now);
+        self.ivars().outside.take(
+            layer,
             Box::new(move |image| {
                 let there = millis(began);
                 later(move |app| {
-                    app.pictured(turn, image);
-                    let laid = millis(began);
-                    log::line(&format!(
-                        "check {checked} ms, layer {shown} ms, picture {there} ms, shown {laid} ms"
-                    ));
+                    let got = image.map(|image| {
+                        *app.ivars().caught.borrow_mut() = Some((number, image));
+                    });
+                    app.feed(Input::Picture { number, got });
+                    let (looked, laid) = (app.ivars().looked.get(), millis(began));
+                    log::line(&format!("check {looked} ms, picture {there} ms, shown {laid} ms"));
                 });
             }),
         );
-        self.ask_people(AFTER_KEY);
+        // Where the picture has come, this one is nobody's.
+        let none = move || {
+            if let Some(app) = app() {
+                app.feed(Input::Picture { number, got: Err("macOS did not answer".into()) });
+            }
+        };
+        let then = DispatchTime::NOW.time(TOO_LONG.as_nanos() as i64);
+        DispatchQueue::main().after(then, none).expect("ten seconds from now is a time");
+    }
+
+    /// From now on it is about this screen.
+    fn go_to(&self, screen: u32) -> Option<Rc<Layer>> {
+        let ivars = self.ivars();
+        let layer = ivars.layers.borrow().iter().find(|layer| layer.display == screen).cloned();
+        *ivars.up.borrow_mut() = layer.clone();
+        layer
+    }
+
+    /// The made-up page, if that is what the key is meant for. Where the real screen may be seen,
+    /// somebody with another program in front means that one.
+    fn page(&self) -> Option<Retained<NSView>> {
+        let page = self.ivars().made_up.borrow().clone()?;
+        let window = page.window()?;
+        let is_there = window.isVisible() && window.isOnActiveSpace();
+        (is_there && (window.isKeyWindow() || !self.allowed())).then_some(page)
+    }
+
+    /// The real layer with nothing but the made-up page on it: beside the page one sees through to
+    /// the screen as it is.
+    fn practise_on(&self, page: &NSView) {
+        let Some(place) = place_of(page) else { return };
+        let (x, y) = (place.origin.x, place.origin.y);
+        let middle = NSPoint::new(x + place.size.width / 2.0, y + place.size.height / 2.0);
+        let Some(layer) = self.layer_at(middle) else { return };
+        let (screen, frame, place) = (layer.display, layer.frame, layer.found(place));
+        // The window may hang over the end of the screen.
+        let (right, bottom) = (place.x + place.width, place.y + place.height);
+        let (left, top) = (place.x.max(0.0), place.y.max(0.0));
+        let only = Rect {
+            x: left,
+            y: top,
+            width: (right.min(frame.width()) - left).max(0.0),
+            height: (bottom.min(frame.height()) - top).max(0.0),
+        };
+        let take = Take { screen, frame, only: Some(only), program: None, taken_at: time_now() };
+        self.feed(Input::Key(take));
+    }
+
+    /// The made-up page in place of the screen: macOS is asked for no picture.
+    fn catch_page(&self, number: u64, layer: &Layer) {
+        let page = self.ivars().made_up.borrow().clone();
+        let image = page.and_then(|page| {
+            practice::on_screen(&page, layer.found(place_of(&page)?), layer.frame)
+        });
+        later(move |app| {
+            let got = image.map(|image| *app.ivars().caught.borrow_mut() = Some((number, image)));
+            let got = got.ok_or_else(|| "the made-up page cannot be drawn".into());
+            app.feed(Input::Picture { number, got });
+        });
     }
 
     /// Once given, the permission holds as long as the app runs, and asking macOS takes time.
@@ -660,35 +887,13 @@ impl App {
         layers.iter().find(|layer| layer.holds(at)).or(layers.first()).cloned()
     }
 
-    fn pictured(&self, turn: u64, image: Result<Image, String>) {
-        let ivars = self.ivars();
-        let waits = matches!(ivars.flow.borrow().state(), State::Open | State::Choosing);
-        if turn != TURN.load(SeqCst) || !waits {
-            return;
-        }
-        // Look once more: what was not there a moment ago may be in the picture.
-        let never = ivars.never.borrow().clone().unwrap_or_default();
-        let image = match why_not(&never) {
-            Some(why) => Err(format!("{why} The one just taken is thrown away.")),
-            None => image.map_err(|why| format!("No picture: {why}.")),
-        };
-        let result = image.map(|image| {
-            if let Some(layer) = &*ivars.up.borrow() {
-                layer.picture(Some(&image));
-            }
-            *ivars.image.borrow_mut() = Some(image);
-        });
-        self.feed(Input::Picture(result));
-        self.find_edges();
-    }
-
     /// Beside the owner's hand: until the edges are there, a frame simply follows it.
     fn find_edges(&self) {
         let ivars = self.ivars();
         let frame = ivars.up.borrow().as_ref().map(|layer| layer.frame);
         let (Some(frame), Some(image)) = (frame, ivars.image.borrow().clone()) else { return };
         let picture = ivars.flow.borrow().picture();
-        std::thread::spawn(move || {
+        self.beside(move || {
             if let Some(edges) = finish::edges(&image, frame) {
                 later(move |app| app.feed(Input::Edges { picture, edges }));
             }
@@ -700,22 +905,27 @@ impl App {
         if *ivars.flow.borrow().state() != State::Waiting {
             return;
         }
-        let last = ivars.flow.borrow().last();
-        let of = |kept: &&(u64, Image, u32)| Some(kept.0) == last;
-        let Some(display) = ivars.kept.borrow().iter().find(of).map(|kept| kept.2) else {
-            return;
-        };
-        let layer = ivars.layers.borrow().iter().find(|layer| layer.display == display).cloned();
-        let Some(layer) = layer else {
-            return self.say("The screen of the last one is not there now.");
-        };
-        TURN.fetch_add(1, SeqCst);
-        *ivars.up.borrow_mut() = Some(layer);
-        self.feed(Input::OpenLast);
-        self.find_edges();
+        self.feed(Input::OpenLast(self.screens()));
     }
 
-    fn feed(&self, input: Input) {
+    fn screens(&self) -> Vec<(u32, Frame)> {
+        self.ivars().layers.borrow().iter().map(|l| (l.display, l.frame)).collect()
+    }
+
+    /// Holds no picture that the flow does not keep.
+    fn let_go(&self) {
+        let ivars = self.ivars();
+        let flow = ivars.flow.borrow();
+        ivars.kept.borrow_mut().retain(|kept| flow.keeps(kept.0));
+        ivars.caught.take();
+    }
+
+    fn beside(&self, work: impl FnOnce() + Send + 'static) {
+        let work: Work = Box::new(work);
+        self.ivars().outside.beside(work);
+    }
+
+    pub fn feed(&self, input: Input) {
         if let Some(layer) = &*self.ivars().up.borrow() {
             layer.stop_for(&input);
         }
@@ -734,32 +944,31 @@ impl App {
         }
         // First out of the way, then the work.
         if to_do.iter().any(|act| matches!(act, Do::Leave { .. })) {
-            guard::down();
-            hotkey::hold_escape(false);
-            if let Some(layer) = &*self.ivars().up.borrow() {
-                layer.lower();
-            }
+            self.ivars().outside.down(self.ivars().up.borrow().as_deref());
             self.sign(false);
         }
         for act in to_do {
             self.act(act);
         }
         self.tell_state();
+        let asked_for = {
+            let flow = self.ivars().flow.borrow();
+            OPEN.store(flow.picture(), SeqCst);
+            flow.waits_for().unwrap_or(0)
+        };
+        ASKED_FOR.store(asked_for, SeqCst);
         let up = *self.ivars().flow.borrow().state() != State::Waiting;
         self.hear_presses(up);
     }
 
-    /// scripts/install.sh asks for this before it puts a new version in the place of this one.
     fn tell_state(&self) {
         let ivars = self.ivars();
         let busy = {
             let flow = ivars.flow.borrow();
             *flow.state() != State::Waiting || flow.is_sending()
         };
-        if ivars.said_busy.replace(Some(busy)) != Some(busy)
-            && let Err(e) = clients::note_state(busy)
-        {
-            eprintln!("nark: whether it is busy is not kept: {e}");
+        if ivars.said_busy.replace(Some(busy)) != Some(busy) {
+            ivars.outside.state(busy);
         }
     }
 
@@ -767,79 +976,122 @@ impl App {
         let ivars = self.ivars();
         let up = ivars.up.borrow().clone();
         match act {
+            Do::Look => {
+                let began = Instant::now();
+                let never = ivars.never.borrow().clone().unwrap_or_default();
+                let forbids = why_not(&never);
+                ivars.looked.set(millis(began));
+                self.feed(Input::Looked(forbids));
+            }
+            Do::Catch(number) => {
+                let (screen, only) = {
+                    let flow = ivars.flow.borrow();
+                    (flow.take().screen, flow.take().only)
+                };
+                match self.go_to(screen) {
+                    Some(layer) if only.is_some() => self.catch_page(number, &layer),
+                    Some(layer) => self.catch(number, &layer),
+                    None => {
+                        let got = Err("its screen has gone".into());
+                        self.feed(Input::Picture { number, got });
+                    }
+                }
+            }
+            Do::Hold(number) => {
+                let caught = ivars.caught.take().filter(|caught| caught.0 == number);
+                if let (Some(layer), Some((_, image))) = (up, caught) {
+                    layer.picture(Some(&image));
+                    *ivars.image.borrow_mut() = Some(image);
+                    self.find_edges();
+                }
+            }
+            Do::AskWho => self.ask_people(AFTER_KEY),
             Do::Show => {
                 if let Some(layer) = up {
                     let learning = clients::count() < LEARNING;
-                    layer.clear(!capture::leaves_out_ourselves(), learning);
+                    layer.clear(!ivars.outside.leaves_us_out(), learning);
                     self.raise(&layer);
                 }
             }
             Do::ShowLast(picture) => {
+                let screen = ivars.flow.borrow().take().screen;
                 let mut kept = ivars.kept.borrow_mut();
                 let at = kept.iter().position(|kept| kept.0 == picture);
-                if let (Some(layer), Some(at)) = (up, at) {
-                    let (_, image, _) = kept.remove(at);
+                if let (Some(layer), Some(at)) = (self.go_to(screen), at) {
+                    let (_, image) = kept.remove(at);
                     layer.clear(false, false);
                     layer.picture(Some(&image));
                     *ivars.image.borrow_mut() = Some(image);
                     self.raise(&layer);
+                    self.find_edges();
                 }
             }
             Do::Finish { crop, marks } => {
                 let Some(frame) = up.map(|layer| layer.frame) else { return };
                 let Some(image) = ivars.image.borrow().clone() else { return };
-                let (picture, when, program) = {
+                let (picture, when, program, practised) = {
                     let flow = ivars.flow.borrow();
-                    let taken = flow.take();
-                    (flow.picture(), flow::when(&taken.taken_at), taken.program.clone())
+                    let (taken, picture) = (flow.take(), flow.picture());
+                    let when = flow::when(&taken.taken_at);
+                    (picture, when, taken.program.clone(), taken.only.is_some())
                 };
-                finish::clipboard();
+                ivars.outside.clipboard(None);
                 let (ready, finished) = channel();
                 *ivars.finished.borrow_mut() = Some(finished);
-                // On a thread of its own: the main one has a picture to move.
-                std::thread::spawn(move || {
+                self.beside(move || {
                     let origin = Origin { when: when.as_deref(), program: program.as_deref() };
                     let done = finish::render(&image, frame, &marks, crop, &origin);
                     let marked = done.as_ref().map(|done| done.marked.clone());
                     // Nobody listens if there is no letter.
                     let _ = ready.send(done);
                     later(move |app| {
-                        let done = marked.is_some_and(|marked| finish::copy(&marked));
+                        let copy = |png: &[u8]| app.ivars().outside.clipboard(Some(png));
+                        let done = marked.as_deref().is_some_and(copy);
                         app.feed(Input::Copied { picture, done });
+                        if let Some(marked) = marked.filter(|_| practised) {
+                            *app.ivars().practice.borrow_mut() = Practice::Made(marked);
+                            app.show_window();
+                        }
                     });
                     clients::count_one();
                 });
             }
             Do::Send { picture, to, text, data } => self.send(picture, to, text, data),
             Do::Told(words) => self.say(&words),
-            Do::NotTold(why) => {
+            Do::NotTold(why, page) => {
                 if let Some(teller) = ivars.teller.get() {
                     teller.refuse();
                 }
-                self.say_for(&why, NOT_TOLD);
+                self.say_for(&why, page.map(More::Page), NOT_TOLD);
+            }
+            Do::AskFor { picture, target, letter } => {
+                self.ask_now_and_then(picture, target, letter)
+            }
+            Do::NotRead(words, another) => {
+                self.say_for(&words, another.then_some(More::Another), NOT_TOLD);
             }
             Do::Leave { kept } => {
+                // If there is a letter, it has taken this by now.
+                ivars.finished.take();
                 let image = ivars.image.take();
-                if let (Some(picture), Some(layer), Some(image)) = (kept, &up, image) {
-                    ivars.kept.borrow_mut().push((picture, image, layer.display));
+                if let (Some(picture), Some(image)) = (kept, image) {
+                    ivars.kept.borrow_mut().push((picture, image));
+                    keep_for_a_while(picture);
                 }
-                let flow = ivars.flow.borrow();
-                ivars.kept.borrow_mut().retain(|kept| flow.keeps(kept.0));
-                drop(flow);
+                self.let_go();
                 if let Some(layer) = up {
                     layer.clear(true, false);
                 }
-                // What macOS lists may have changed; the next time must not wait for it. Without
-                // the permission it would ask for that now.
-                if self.allowed() {
-                    capture::warm();
-                }
-                later(|app| {
-                    clients::warm(app.ivars().never.borrow().as_deref().unwrap_or_default());
-                });
+                ivars.outside.warm(self);
             }
+            Do::LetGo => self.let_go(),
             Do::Say(words) => self.say(&words),
-            act => {
+            Do::Redraw
+            | Do::Landed(_)
+            | Do::Edit { .. }
+            | Do::CloseEdit
+            | Do::Find
+            | Do::CloseFind => {
                 if let Some(layer) = up {
                     layer.act(&act, &ivars.flow.borrow().view());
                 }
@@ -848,10 +1100,16 @@ impl App {
     }
 
     fn raise(&self, layer: &Layer) {
-        guard::up(|| later(|app| app.feed(Input::End)));
-        hotkey::hold_escape(true);
-        layer.raise();
+        self.ivars().outside.up(layer);
         self.sign(true);
+    }
+
+    /// What macOS lists may have changed. Without the permission it would ask for that now.
+    pub fn warm(&self) {
+        if self.allowed() {
+            capture::warm();
+        }
+        later(|app| clients::warm(app.ivars().never.borrow().as_deref().unwrap_or_default()));
     }
 
     /// The sign in the menu bar is orange as long as the layer is there.
@@ -866,7 +1124,7 @@ impl App {
         let ivars = self.ivars();
         let finished = ivars.finished.take();
         let (targets, store) = (ivars.targets.clone(), ivars.store.clone());
-        std::thread::spawn(move || {
+        self.beside(move || {
             let sent = || {
                 let (target, store) = (targets.get(to.target)?, store?);
                 let Some(finished) = finished.and_then(|ready| ready.recv().ok().flatten()) else {
@@ -883,7 +1141,7 @@ impl App {
             let sent = finish::unbroken(sent);
             let answer = sent.map_or(Answer::Unsure, |sent| sent.unwrap_or_else(nobody));
             later(move |app| {
-                app.feed(Input::Sent { picture, answer });
+                app.feed(Input::Sent { picture, answer, at: clock() });
                 let Ivars { store, flow, targets, .. } = app.ivars();
                 if let Some(store) = store
                     && let Err(e) = store.save(flow.borrow().memory(), targets)
@@ -894,23 +1152,51 @@ impl App {
         });
     }
 
+    /// Whether the last letter was opened, until it was, or nobody wants to know any more.
+    fn ask_now_and_then(&self, picture: u64, target: usize, letter: String) {
+        let targets = self.ivars().targets.clone();
+        self.beside(move || {
+            let told = Instant::now();
+            while let Some(wait) = flow::next_look(told.elapsed()) {
+                std::thread::sleep(wait);
+                if ASKED_FOR.load(SeqCst) != picture
+                    || ask_for(&targets[target], picture, &letter) == Some(true)
+                {
+                    return;
+                }
+            }
+            later(move |app| app.feed(Input::AskedEnough(picture)));
+        });
+    }
+
     /// Ask who is there, now and as long as the layer stands. Nobody waits for the answer.
     fn ask_people(&self, first_wait: Duration) {
-        let turn = TURN.load(SeqCst);
+        let picture = self.ivars().flow.borrow().picture();
         // Each on its own: a list that is slow or away holds up nobody else.
         for target in 0..self.ivars().targets.len() {
             let targets = self.ivars().targets.clone();
-            std::thread::spawn(move || {
+            self.beside(move || {
                 std::thread::sleep(first_wait);
+                // Whoever left at once has told nobody, and nobody hears that the key was pressed.
+                if !first_wait.is_zero() && !guard::is_up() {
+                    return;
+                }
                 loop {
-                    match agents::ask(&targets[target]) {
-                        Ok(people) => {
-                            later(move |app| app.feed(Input::People { target, people }));
+                    let answer = agents::ask(&targets[target]);
+                    later(move |app| {
+                        let silent = &app.ivars().silent;
+                        match answer {
+                            Ok(people) => {
+                                silent.borrow_mut().remove(&target);
+                                app.feed(Input::People { target, people });
+                            }
+                            Err(why) => {
+                                silent.borrow_mut().insert(target, why);
+                            }
                         }
-                        Err(why) => eprintln!("nark: the list of agents: {why}"),
-                    }
+                    });
                     std::thread::sleep(ASK_AGAIN);
-                    if turn != TURN.load(SeqCst) || !guard::is_up() {
+                    if picture != OPEN.load(SeqCst) || !guard::is_up() {
                         break;
                     }
                 }
@@ -922,7 +1208,7 @@ impl App {
         let main = self.mtm();
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
         if let Some(button) = item.button(main) {
-            button.setToolTip(Some(&NSString::from_str("Nark: Command+Shift+Y")));
+            button.setToolTip(Some(&NSString::from_str(&format!("Nark: {}", hotkey::NAME))));
         }
         let menu = NSMenu::new(main);
         menu.setAutoenablesItems(false);
@@ -952,8 +1238,14 @@ impl App {
         );
         let last = self.ivars().flow.borrow().last().is_some();
         add("Open the Last One", Some(sel!(openLast:)), "", last);
+        self.add_letter(&add);
+        for why in self.ivars().silent.borrow().values() {
+            let why: String = why.chars().take(MENU_WIDE).collect();
+            add(&format!("No List of Agents: {why}"), None, "", false);
+        }
         menu.addItem(&NSMenuItem::separatorItem(main));
         add("Never with These Programs…", Some(sel!(neverWith:)), "", true);
+        add("Try It on a Made-up Page", Some(sel!(practise:)), "", true);
         let psst = add("Say Psst", Some(sel!(psst:)), "", true);
         psst.setState(if is_quiet() { NSControlStateValueOff } else { NSControlStateValueOn });
         if !CGPreflightScreenCaptureAccess() {
@@ -964,19 +1256,39 @@ impl App {
         menu.addItem(&entry("Quit Nark", Some(sel!(terminate:)), "q", None, main));
     }
 
-    /// One line at the menu bar icon, for a few seconds. It takes no keyboard.
-    fn say(&self, words: &str) {
-        self.say_for(words, NOTICE);
+    /// What is known of the last letter. It is asked for once more, so that it is known now.
+    fn add_letter(&self, add: &Add) {
+        let ivars = self.ivars();
+        let flow = ivars.flow.borrow();
+        *ivars.letter.borrow_mut() = flow.last_letter().map(|line| add(&line, None, "", false));
+        if flow.can_tell_another() {
+            add("Tell Somebody Else…", Some(sel!(tellAnother:)), "", true);
+        }
+        if let Some((picture, target, letter)) = flow.asks_for() {
+            let (targets, letter) = (ivars.targets.clone(), letter.to_owned());
+            self.beside(move || {
+                ask_for(&targets[target], picture, &letter);
+            });
+        }
     }
 
-    fn say_for(&self, words: &str, how_long: Duration) {
+    /// One line at the menu bar icon, for a few seconds. It takes no keyboard.
+    fn say(&self, words: &str) {
+        self.say_for(words, None, NOTICE);
+    }
+
+    fn say_for(&self, words: &str, more: Option<More>, how_long: Duration) {
+        self.ivars().outside.say(self, words, more, how_long);
+    }
+
+    pub fn hang_out(&self, words: &str, more: Option<More>, how_long: Duration) {
         let main = self.mtm();
         let ivars = self.ivars();
         if let Some(before) = ivars.notice.take() {
             before.close();
         }
         let Some(button) = ivars.item.get().and_then(|item| item.button(main)) else { return };
-        let stack = notice(words, main);
+        let stack = self.notice(words, more);
         let holder = NSViewController::new(main);
         holder.setView(&stack);
         let popover = NSPopover::new(main);
@@ -1003,6 +1315,74 @@ impl App {
         });
     }
 
+    /// What a notice at the menu bar holds.
+    fn notice(&self, words: &str, more: Option<More>) -> Retained<NSStackView> {
+        let main = self.mtm();
+        let label = label(words, 14.0, Face::Plain, look::HEAD, 300.0, main);
+        let more = more.map(|more| match more {
+            More::Page(page) => {
+                self.ivars().page.set(Some(page));
+                self.button("What to do", sel!(openPage:))
+            }
+            More::Another => self.button("Tell somebody else", sel!(tellAnother:)),
+        });
+        let more = more.iter().map(|button| &**button as &NSView);
+        let views: Vec<_> = [&*label as &NSView].into_iter().chain(more).collect();
+        let below = NSStackView::stackViewWithViews(&NSArray::from_slice(&views), main);
+        below.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
+        below.setAlignment(NSLayoutAttribute::Leading);
+        below.setSpacing(10.0);
+        // A stack that sets its views to the left leaves no margin at the right.
+        let stack = beside(&[&below], main);
+        stack.setEdgeInsets(NSEdgeInsets { top: 10.0, left: 14.0, bottom: 10.0, right: 14.0 });
+        stack
+    }
+
+    /// For the self-test: do what was put off, as the main thread would do it next.
+    pub fn catch_up(&self) {
+        let next = || PUT_OFF.lock().ok()?.as_mut()?.pop_front();
+        while let Some(work) = next() {
+            work(self);
+        }
+    }
+
+    /// For the self-test, as the next five are.
+    pub fn flow(&self) -> Ref<'_, Flow> {
+        self.ivars().flow.borrow()
+    }
+
+    pub fn begin_with(&self, flow: Flow) {
+        *self.ivars().flow.borrow_mut() = flow;
+    }
+
+    pub fn first_layer(&self) -> Option<Rc<Layer>> {
+        self.ivars().layers.borrow().first().cloned()
+    }
+
+    /// The key, as if it were pressed while the small window shows the made-up page, which nobody
+    /// sees. Where the page lies on the screen of the first layer.
+    pub fn practise_unseen(&self) -> Option<Rect> {
+        let (ivars, window) = (self.ivars(), self.new_window());
+        *ivars.practice.borrow_mut() = Practice::Page;
+        *ivars.window.borrow_mut() = Some(window.clone());
+        let (chosen, running) = (Vec::new(), Vec::new());
+        self.write_from(Facts { allowed: false, chosen, running, had_another: false });
+        let all = self.first_layer()?.window().frame();
+        let (left, top) = (all.origin.x + 500.0, all.origin.y + all.size.height - 200.0);
+        window.setFrameTopLeftPoint(NSPoint::new(left, top));
+        let page = ivars.made_up.borrow().clone()?;
+        self.practise_on(&page);
+        ivars.flow.borrow().take().only
+    }
+
+    pub fn practice(&self) -> Practice {
+        self.ivars().practice.borrow().clone()
+    }
+
+    pub fn hears_presses(&self) -> bool {
+        self.ivars().presses.borrow().is_some()
+    }
+
     fn note(&self, text: &str) {
         *self.ivars().note.borrow_mut() = text.to_owned();
     }
@@ -1016,6 +1396,10 @@ impl App {
     }
 
     fn show_window(&self) {
+        self.ivars().outside.show(self);
+    }
+
+    pub fn bring_up(&self) {
         let there = self.ivars().window.borrow().clone();
         let window = there.unwrap_or_else(|| {
             let window = self.new_window();
@@ -1076,6 +1460,7 @@ impl App {
     fn write_from(&self, facts: Facts) {
         let ivars = self.ivars();
         let Some(window) = ivars.window.borrow().clone() else { return };
+        ivars.made_up.take();
         let main = self.mtm();
         let stack = NSStackView::stackViewWithViews(&NSArray::new(), main);
         stack.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
@@ -1087,31 +1472,55 @@ impl App {
         let plain = |text: &str| label(text, 14.0, Face::Plain, look::BODY, WIDE, main);
         let loud = |text: &str| label(text, 14.0, Face::Strong, look::HEAD, WIDE, main);
 
-        let ready = facts.allowed && ivars.has_key.get() && ivars.note.borrow().is_empty();
-        add(&title(if ready { "Nark is ready" } else { "Nark" }, 24.0));
+        let practice =
+            if ivars.choosing.get() { Practice::No } else { ivars.practice.borrow().clone() };
+        let note = ivars.note.borrow().clone();
+        let ready = facts.allowed && ivars.has_key.get() && note.is_empty();
         let next = if !ivars.targets.is_empty() {
             "copies it all and tells whoever the button names"
         } else {
             "copies it all"
         };
-        add(&plain(&if ivars.has_key.get() {
+        let how = if ivars.has_key.get() {
             format!(
-                "Press Command+Shift+Y anywhere. Drag over what you mean or click it, and write. \
+                "Press {} anywhere. Drag over what you mean or click it, and write. \
                  Enter closes a comment into its number; the next Enter {next}. Nark lives in \
-                 the menu bar, you can close this window."
+                 the menu bar, you can close this window.",
+                hotkey::NAME
             )
         } else {
-            "Command+Shift+Y is taken by another program. Use the icon in the menu bar.".into()
-        }));
-        let note = ivars.note.borrow().clone();
+            format!("{} is taken by another program. Use the icon in the menu bar.", hotkey::NAME)
+        };
+        match &practice {
+            Practice::Page => {
+                add(&title("What is wrong here?", 24.0));
+                self.add_practice(&stack, facts.allowed);
+            }
+            Practice::Made(png) => {
+                add(&title("That is all. Paste it to somebody.", 24.0));
+                practice::picture(png, main).into_iter().for_each(|picture| add(&picture));
+                if facts.allowed {
+                    add(&title("For your own screen", 16.0));
+                    add(&plain(&how));
+                }
+            }
+            Practice::No => {
+                add(&title(if ready { "Nark is ready" } else { "Nark" }, 24.0));
+                if facts.allowed {
+                    add(&plain(&how));
+                }
+            }
+        }
         if !note.is_empty() {
             add(&loud(&note));
         }
-        if !facts.allowed {
+        if !facts.allowed && !matches!(practice, Practice::Page) {
             self.add_permission(&stack, facts.had_another);
         }
         let never = "Never take a picture while one of these can be seen";
-        if ivars.choosing.get() {
+        if matches!(practice, Practice::Page) {
+            // One thing at a time.
+        } else if ivars.choosing.get() {
             add(&title(never, 16.0));
             self.add_boxes(&stack, facts.running);
         } else if facts.chosen.is_empty() {
@@ -1131,6 +1540,32 @@ impl App {
         window.setFrameTopLeftPoint(NSPoint::new(top.origin.x, top.origin.y + top.size.height));
     }
 
+    /// The made-up page and the way to a picture of it, and past it.
+    fn add_practice(&self, stack: &NSStackView, allowed: bool) {
+        let main = self.mtm();
+        let add = |view: &NSView| stack.addArrangedSubview(view);
+        let plain = |text: &str| label(text, 14.0, Face::Plain, look::BODY, WIDE, main);
+        let page = practice::page(main);
+        add(&page);
+        *self.ivars().made_up.borrow_mut() = Some(page);
+        let then = plain("then click it and write.");
+        if self.ivars().has_key.get() {
+            add(&beside(&[&practice::keys(main), &then], main));
+        } else {
+            add(&plain(&format!("{} is taken by another program, so press this:", hotkey::NAME)));
+            add(&beside(&[&self.button("Take a Picture", sel!(take:)), &then], main));
+        }
+        add(&plain("Enter closes your comment, Enter again copies the picture."));
+        let yet = if allowed { "" } else { " yet" };
+        let small = format!("The page is made up. Of your own screen nothing is seen{yet}.");
+        add(&label(&small, 12.0, Face::Plain, look::MUTED, WIDE, main));
+        if !allowed {
+            let past = self.button("I know this, let macOS ask", sel!(askMacOS:));
+            past.setControlSize(NSControlSize::Small);
+            add(&past);
+        }
+    }
+
     /// Every state in which macOS allows nothing yet, each with its way on.
     fn add_permission(&self, stack: &NSStackView, had_another: bool) {
         let main = self.mtm();
@@ -1141,10 +1576,9 @@ impl App {
         let ask = self.button("Let macOS ask", sel!(askMacOS:));
         let asked = ivars.asked.get();
         if !asked && !ivars.asked_before.get() {
-            add(&title("Allow it first"));
+            add(&title("For your own screen"));
             add(&plain(
-                "This button makes macOS ask whether Nark may record the screen. It needs that \
-                 to take a picture.",
+                "macOS asks you whether Nark may see it. Without that it can take no picture.",
             ));
             return add(&ask);
         }
@@ -1164,7 +1598,7 @@ impl App {
             )));
         }
         if !asked {
-            add(&plain("Is Nark not in that list? Then let macOS ask once more."));
+            add(&plain("Is Nark not in that list? Then let macOS ask again."));
             add(&ask);
         }
     }
@@ -1251,14 +1685,6 @@ fn why_not(never: &[Program]) -> Option<String> {
                 .into(),
         ),
     }
-}
-
-/// What a notice at the menu bar holds.
-fn notice(words: &str, main: MainThreadMarker) -> Retained<NSStackView> {
-    let label = label(words, 14.0, Face::Plain, look::HEAD, 300.0, main);
-    let stack = NSStackView::stackViewWithViews(&NSArray::from_slice(&[&*label as &NSView]), main);
-    stack.setEdgeInsets(NSEdgeInsets { top: 10.0, left: 14.0, bottom: 10.0, right: 14.0 });
-    stack
 }
 
 fn beside(views: &[&NSView], main: MainThreadMarker) -> Retained<NSStackView> {

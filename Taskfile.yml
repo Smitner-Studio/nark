@@ -14,6 +14,11 @@ tasks:
       - '"{{.ROOT_DIR}}/scripts/build.sh" test --locked --workspace'
       - '"{{.ROOT_DIR}}/scripts/build.sh" run --locked -p marks --example proof -- "{{.ROOT_DIR}}/target/proof"'
 
+  libs:
+    desc: "anywhere: check the format of all code, clippy and the tests of the crates that need no Mac, and on Linux clippy of the Mac app; needs cargo or Nix, and its last line is `libs: ok ...` or `libs: RED ...` - task libs"
+    cmds:
+      - '"{{.ROOT_DIR}}/scripts/libs.sh"'
+
   selftest:
     desc: "macOS: work the built app from inside, without a window, and draw what it shows into target/selftest; builds nothing - task selftest"
     platforms: [darwin]
@@ -22,6 +27,27 @@ tasks:
         msg: "Nark is not built yet: {{.ROOT_DIR}}/scripts/build.sh"
     cmds:
       - '"{{.ROOT_DIR}}/target/debug/nark" --selftest "{{.ROOT_DIR}}/crates/nark/test/page.png" "{{.ROOT_DIR}}/target/selftest"'
+
+  film:
+    desc: "macOS: draw the two short films of the built app, each as a GIF and an MP4, into target/film; opens nothing, builds nothing, needs ffmpeg - task film SCENES=write"
+    platforms: [darwin]
+    set: [pipefail]
+    vars:
+      SCENES: '{{.SCENES | default "write hover"}}'
+    preconditions:
+      - sh: test -x "{{.ROOT_DIR}}/target/debug/nark"
+        msg: "Nark is not built yet: {{.ROOT_DIR}}/scripts/build.sh"
+      - sh: command -v ffmpeg
+        msg: "ffmpeg is missing, get it with: brew install ffmpeg"
+    cmds:
+      - mkdir -p "{{.ROOT_DIR}}/target/film"
+      - for: { var: SCENES }
+        cmd: >-
+          "{{.ROOT_DIR}}/target/debug/nark" --film {{.ITEM}} "{{.ROOT_DIR}}/crates/nark/test/shop.png" |
+          ffmpeg -y -loglevel error -f rawvideo -pix_fmt rgba -s 1280x{{if eq .ITEM "write"}}1088{{else}}800{{end}} -r 50 -i - -filter_complex
+          "[0]split[a][b]; [a]scale=720:-1:flags=lanczos,split[c][d]; [c]palettegen[p]; [d][p]paletteuse=dither=none:diff_mode=rectangle[gif]; [b]scale=out_color_matrix=bt709,format=yuv420p[mp4]"
+          -map "[gif]" "{{.ROOT_DIR}}/target/film/{{.ITEM}}.gif"
+          -map "[mp4]" -c:v libx264 -crf 20 -preset slow -colorspace bt709 -color_primaries bt709 -color_trc bt709 -movflags +faststart "{{.ROOT_DIR}}/target/film/{{.ITEM}}.mp4"
 
   clean:
     desc: "macOS: follow the README in a fresh clone with an empty home and run every test; opens nothing - task clean"

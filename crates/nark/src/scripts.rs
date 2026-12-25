@@ -1,11 +1,13 @@
 //! A part of the self-test: comments in scripts our own font does not have. What one sees while
 //! writing must stand in the picture, and no letter as a box or not at all.
 
-use crate::letters::{self, Row};
-use crate::selftest::{Hand, Pixels, bench, through_layers, write};
+use crate::letters::{self, Row, System};
+use crate::selftest::{Hand, Pixels, SEVEN, THREE, bench, through_layers, write};
 use crate::{finish, look};
 use flow::Input;
-use marks::{Canvas, Frame, Letters, Line, MARGIN, Mark, Origin, Picture, Point, Rect, point};
+use marks::{
+    Canvas, Frame, Inter, Letters, Line, MARGIN, Mark, Origin, Picture, Point, Rect, point,
+};
 use objc2_core_foundation::{CFRange, CGPoint, CGSize};
 use objc2_core_text::CTRun;
 use objc2_foundation::NSString;
@@ -70,12 +72,17 @@ impl Letters for Watched {
 }
 
 impl Line for WatchedRow {
+    fn width(&self) -> f32 {
+        self.row.width()
+    }
+
     fn draw(&self, at: Point, color: u32, canvas: &mut Canvas) {
         let before = canvas.rgba.to_vec();
         self.row.draw(at, color, canvas);
         let wide = canvas.frame.width_px as usize;
         let mut inked = vec![false; wide];
-        for (i, (new, old)) in canvas.rgba.chunks_exact(4).zip(before.chunks_exact(4)).enumerate() {
+        let (new, old) = (canvas.rgba.as_chunks::<4>().0, before.as_chunks::<4>().0);
+        for (i, (new, old)) in new.iter().zip(old).enumerate() {
             inked[i % wide] |= new != old;
         }
         let Some(line) = &self.row.line else { return };
@@ -135,6 +142,7 @@ fn glyphs(run: &CTRun) -> Vec<(f64, f64)> {
 pub fn check(hand: &Hand, out: &Path) -> Result<String, String> {
     lines()?;
     pasted(hand)?;
+    columns()?;
     hand.key_down();
     hand.picture_comes();
     let mut fields = Vec::new();
@@ -146,7 +154,7 @@ pub fn check(hand: &Hand, out: &Path) -> Result<String, String> {
         fields.push(through_layers(stage.note(), 2)?);
         hand.enter()?;
     }
-    let marks = bench(|b| b.flow.marks().to_vec());
+    let marks = bench(|b| b.flow().marks().to_vec());
     hand.leave()?;
     write(&out.join("16-written-and-drawn.png"), &beside_each_other(&fields)?)?;
 
@@ -204,7 +212,7 @@ fn pasted(hand: &Hand) -> Result<(), String> {
     hand.mark(&(place, "Look\u{E0041}\u{202E} here "))?;
     hand.brought(&NSString::from_str("now 👍").substringToIndex(5))?;
     let held =
-        || bench(|b| b.flow.view().note.map(|note| note.text.to_owned())).unwrap_or_default();
+        || bench(|b| b.flow().view().note.map(|note| note.text.to_owned())).unwrap_or_default();
     if held() != "Look here now \u{FFFD}" {
         return Err(format!("the comment holds {:?}", held()));
     }
@@ -222,6 +230,42 @@ fn lines() -> Result<(), String> {
         let count = letters::rows(text, 17.0, 234.0).len();
         if count != wanted {
             return Err(format!("{text:?} has {count} lines, not {wanted}"));
+        }
+    }
+    Ok(())
+}
+
+/// Both hands write the same words, so the column has to come out alike.
+fn columns() -> Result<(), String> {
+    let (few, eight) = (THREE.map(|(_, text)| text), SEVEN.map(|(_, text)| text));
+    let cases: [(u32, u32, &[&str]); 7] = [
+        (757, 688, &few),
+        (390, 362, &["Bigger"]),
+        (390, 362, &eight[4..5]),
+        (1600, 1000, &eight),
+        (240, 32, &["Bigger"]),
+        (1600, 1000, &few),
+        (1400, 90, &few),
+    ];
+    for (width, height, texts) in cases {
+        let white = vec![255; (width * height * 4) as usize];
+        let picture = Picture::new(width, height, 1.0, white).ok_or("no page")?;
+        let rect = Rect { x: 4.0, y: 4.0, width: 20.0, height: 20.0 };
+        let region = |(number, text): (u32, &&str)| {
+            let text = (*text).into();
+            Mark::Region { rect, number, text }
+        };
+        let marks: Vec<Mark> = (1..).zip(texts).map(region).collect();
+        let origin = Origin { when: Some("23 December, 17:08"), program: Some("Browser") };
+        let size = |hand: &dyn Letters| {
+            let png = marks::render_png(&picture, &marks, picture.frame().bounds(), &origin, hand);
+            [16, 20].map(|at| {
+                png[at..at + 4].iter().fold(0.0, |all, byte| all * 256.0 + f64::from(*byte))
+            })
+        };
+        let (ours, theirs) = (size(&Inter), size(&System));
+        if ours.iter().zip(theirs).any(|(a, b)| (a - b).abs() > a / 10.0) {
+            return Err(format!("{texts:?} beside {width} by {height}: {ours:?}, but {theirs:?}"));
         }
     }
     Ok(())

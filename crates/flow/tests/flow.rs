@@ -1,7 +1,7 @@
 //! The whole way from the key to the letter, without a window and with a stand-in for a mailbox.
 
 use agents::{Answer, Letter, Person, Target};
-use flow::{Do, Flow, Input, Memory, Next, Row, State, Store, Take};
+use flow::{Do, Flow, Forget, Input, Memory, Next, Row, State, Store, Take};
 use marks::edges::Edges;
 use marks::{Frame, Mark, Picture, Point, Rect, point};
 use serde_json::{Value, json};
@@ -13,9 +13,28 @@ use std::time::{Duration, Instant, SystemTime};
 
 const FRAME: Frame = Frame { width_px: 3000, height_px: 2000, scale: 2.0 };
 
+/// The key is pressed, nothing on the screen forbids a picture, and the layer comes up.
+fn key(flow: &mut Flow) -> Vec<Do> {
+    assert_eq!(flow.on(Input::Key(take())), [Do::Look], "nothing is taken before a look");
+    flow.on(Input::Looked(None))
+}
+
+/// The picture is there, and still nothing forbids it.
+fn arrives(flow: &mut Flow) -> Vec<Do> {
+    let number = flow.picture();
+    assert_eq!(flow.on(Input::Picture { number, got: Ok(()) }), [Do::Look], "a second look");
+    let mut to_do = flow.on(Input::Looked(None));
+    assert_eq!(to_do.remove(0), Do::Hold(number));
+    to_do
+}
+
+fn open_last(flow: &mut Flow) -> Vec<Do> {
+    flow.on(Input::OpenLast(vec![(2, take().frame), (1, take().frame)]))
+}
+
 fn take() -> Take {
     let taken_at = "2026-12-23T17:08:00Z".into();
-    Take { frame: FRAME, program: Some("Browser".into()), taken_at }
+    Take { screen: 1, frame: FRAME, only: None, program: Some("Browser".into()), taken_at }
 }
 
 fn person(name: &str, reference: &str, reachable: bool) -> Person {
@@ -51,7 +70,8 @@ fn next(flow: &Flow) -> Next {
 
 fn with_three(can_send: bool) -> Flow {
     let mut flow = Flow::new(can_send, None, Memory::default());
-    assert_eq!(flow.on(Input::Key(take())), [Do::Show, Do::Redraw]);
+    let catches = Do::Catch(1);
+    assert_eq!(key(&mut flow)[..3], [catches, Do::Show, Do::Redraw], "the picture first");
     assert!(flow.view().button.is_none(), "no button before the first region");
     for (i, words) in ["first", "", "third\nline"].into_iter().enumerate() {
         let x = 100.0 + 330.0 * i as f32;
@@ -65,7 +85,7 @@ fn with_three(can_send: bool) -> Flow {
 #[test]
 fn enter_ends_a_comment_and_only_a_later_one_goes_on() {
     let mut flow = with_three(false);
-    flow.on(Input::Picture(Ok(())));
+    arrives(&mut flow);
     assert_eq!(next(&flow), Next::First("Done with 3".into()));
     let first = Instant::now();
     assert_eq!(enter(&mut flow, first), [Do::CloseEdit, Do::Redraw]);
@@ -89,7 +109,7 @@ fn enter_ends_a_comment_and_only_a_later_one_goes_on() {
     assert_eq!(said, [Do::Say("The picture could not be put on the clipboard.".into())]);
     assert!(crop.x == 0.0 && crop.y <= 140.0 && crop.x + crop.width >= 1120.0, "{crop:?}");
     assert!(flow.last().is_some());
-    assert!(matches!(flow.on(Input::OpenLast)[0], Do::ShowLast(_)));
+    assert!(matches!(open_last(&mut flow)[0], Do::ShowLast(_)));
     assert_eq!(flow.marks().len(), 3);
 }
 
@@ -100,7 +120,7 @@ fn enter_before_the_picture_waits_for_it() {
     enter(&mut flow, first);
     assert_eq!(enter(&mut flow, first + Duration::from_secs(1)), [Do::Redraw]);
     assert!(matches!(next(&flow), Next::Wait(_)));
-    assert!(matches!(flow.on(Input::Picture(Ok(())))[..], [Do::Finish { .. }, ..]));
+    assert!(matches!(arrives(&mut flow)[..], [Do::Finish { .. }, ..]));
 }
 
 #[test]
@@ -109,7 +129,7 @@ fn a_picture_that_comes_while_the_list_is_open_is_not_lost() {
     let now = Instant::now();
     enter(&mut flow, now);
     flow.on(Input::Else { back: false });
-    assert_eq!(flow.on(Input::Picture(Ok(()))), [Do::Redraw]);
+    assert_eq!(arrives(&mut flow), [Do::Redraw]);
     flow.on(Input::Escape);
     let to_do = enter(&mut flow, now + Duration::from_secs(1));
     assert!(matches!(to_do[..], [Do::Finish { .. }, ..]), "{to_do:?}");
@@ -118,7 +138,7 @@ fn a_picture_that_comes_while_the_list_is_open_is_not_lost() {
 #[test]
 fn typing_moves_nothing_on_the_picture() {
     let mut flow = with_three(true);
-    flow.on(Input::Picture(Ok(())));
+    arrives(&mut flow);
     let seen = |flow: &Flow| {
         let view = flow.view();
         let place = view.note.map(|note| note.place);
@@ -135,7 +155,7 @@ fn typing_moves_nothing_on_the_picture() {
 fn the_dimming_leaves_out_the_regions_and_nothing_else() {
     let mut flow = with_three(false);
     assert!(flow.view().dimmed.is_empty(), "nothing is dimmed before the picture is there");
-    flow.on(Input::Picture(Ok(())));
+    arrives(&mut flow);
     // One that lies half over another.
     drag(&mut flow, point(250.0, 380.0), point(500.0, 600.0));
     let regions: Vec<Rect> = flow
@@ -175,7 +195,7 @@ fn hover(flow: &mut Flow, x: f32, y: f32) -> Vec<Do> {
 #[test]
 fn a_comment_lives_in_its_number() {
     let mut flow = with_three(false);
-    flow.on(Input::Picture(Ok(())));
+    arrives(&mut flow);
     hover(&mut flow, 200.0, 360.0);
     let third = Some((2, "third\nline".to_owned(), true));
     assert_eq!(shown(&flow), third, "a pointer that passes by closes nothing");
@@ -222,7 +242,7 @@ fn a_comment_lives_in_its_number() {
 #[test]
 fn an_unquiet_hand_does_not_make_a_comment_flicker() {
     let mut flow = with_three(false);
-    flow.on(Input::Picture(Ok(())));
+    arrives(&mut flow);
     enter(&mut flow, Instant::now());
     hover(&mut flow, 20.0, 900.0);
     let first = Some((0, "first".to_owned(), false));
@@ -248,8 +268,8 @@ fn an_unquiet_hand_does_not_make_a_comment_flicker() {
 #[test]
 fn between_two_numbers_an_unquiet_hand_shows_one() {
     let mut flow = Flow::new(false, None, Memory::default());
-    flow.on(Input::Key(take()));
-    flow.on(Input::Picture(Ok(())));
+    key(&mut flow);
+    arrives(&mut flow);
     // Two regions that begin at the same place, so that their numbers stand side by side.
     for (right, words) in [(300.0, "first"), (500.0, "second")] {
         flow.on(Input::Draw(point(100.0, 100.0)));
@@ -276,8 +296,8 @@ fn between_two_numbers_an_unquiet_hand_shows_one() {
 fn wherever_two_things_meet_an_unquiet_hand_shows_one() {
     let with = |regions: [[f32; 4]; 2]| {
         let mut flow = Flow::new(false, None, Memory::default());
-        flow.on(Input::Key(take()));
-        flow.on(Input::Picture(Ok(())));
+        key(&mut flow);
+        arrives(&mut flow);
         for [x, y, right, low] in regions {
             flow.on(Input::Draw(point(x, y)));
             flow.on(Input::Drag { at: point(right, low), free: true });
@@ -313,7 +333,7 @@ fn wherever_two_things_meet_an_unquiet_hand_shows_one() {
 #[test]
 fn a_number_has_one_place() {
     let mut flow = Flow::new(false, None, Memory::default());
-    flow.on(Input::Key(take()));
+    key(&mut flow);
     // Thin and at the left edge; in the corner; at the very top.
     drag(&mut flow, point(1.5, 661.0), point(245.0, 693.0));
     let place = |flow: &Flow| {
@@ -331,7 +351,7 @@ fn a_number_has_one_place() {
 #[test]
 fn the_button_steps_up_once_and_never_aside() {
     let mut flow = Flow::new(true, None, Memory::default());
-    flow.on(Input::Key(take()));
+    key(&mut flow);
     let button = |flow: &Flow| flow.view().button.map(|button| button.place);
     drag(&mut flow, point(100.0, 100.0), point(300.0, 200.0));
     let home = button(&flow).unwrap();
@@ -360,7 +380,7 @@ fn the_button_steps_up_once_and_never_aside() {
     flow.on(Input::Release { at: point(1350.0, up.y + 50.0), free: false });
     assert_eq!(button(&flow), Some(up), "at most once in a take");
     flow.on(Input::Escape);
-    flow.on(Input::Key(take()));
+    key(&mut flow);
     drag(&mut flow, point(100.0, 100.0), point(300.0, 200.0));
     assert_eq!(button(&flow), Some(home), "the next take begins at home");
 }
@@ -391,23 +411,165 @@ fn click_move_edge_delete_undo() {
 }
 
 #[test]
+fn no_key_acts_before_the_mouse_lets_go() {
+    let mut flow = Flow::new(true, Some((0, "anna".into())), Memory::default());
+    key(&mut flow);
+    arrives(&mut flow);
+    flow.on(there(vec![person("anna", "1a", true)]));
+    let (from, to) = (point(100.0, 100.0), point(300.0, 200.0));
+    flow.on(Input::Press { at: from, near: 8.0 });
+    flow.on(Input::Drag { at: to, free: true });
+    let keys = [
+        Input::Enter { held: false, at: Instant::now() },
+        Input::Else { back: false },
+        Input::Letters("n".into()),
+        Input::OnlyClipboard,
+        Input::ForgetProgram,
+    ];
+    for key in keys {
+        assert_eq!(flow.on(key.clone()), [], "{key:?}");
+    }
+    assert_eq!(opened(&flow.on(Input::Release { at: to, free: true })), Some((0, "")));
+    assert_eq!(flow.view().regions, [region_of(from, to)]);
+    assert_eq!(flow.take().program.as_deref(), Some("Browser"));
+}
+
+fn region_of(from: Point, to: Point) -> Rect {
+    Rect { x: from.x, y: from.y, width: to.x - from.x, height: to.y - from.y }
+}
+
+#[test]
+fn a_line_under_a_word_is_a_mark() {
+    let mut flow = Flow::new(false, None, Memory::default());
+    key(&mut flow);
+    arrives(&mut flow);
+    let to_do = drag(&mut flow, point(200.0, 300.0), point(400.0, 302.0));
+    assert_eq!(opened(&to_do), Some((0, "")), "it asks for its comment like any other");
+    let line = Rect { x: 200.0, y: 297.0, width: 200.0, height: 8.0 };
+    assert_eq!(flow.view().regions, [line]);
+    // At the edge of the picture there is room on one side alone.
+    drag(&mut flow, point(0.0, 500.0), point(0.0, 600.0));
+    assert_eq!(flow.view().regions[1], Rect { x: 0.0, y: 500.0, width: 8.0, height: 100.0 });
+    // Short both ways it was a click, however the hand has trembled.
+    drag(&mut flow, point(800.0, 500.0), point(806.0, 505.0));
+    assert_eq!(flow.marks().len(), 3);
+    let clicked = flow.view().regions[2];
+    assert_eq!((clicked.width, clicked.height), (160.0, 96.0), "what a click on nothing gives");
+}
+
+#[test]
+fn a_name_that_was_hidden_is_nowhere() {
+    let with = |hides: bool| {
+        let mut flow = with_three(true);
+        arrives(&mut flow);
+        flow.on(there(vec![person("anna", "1a", true)]));
+        let now = Instant::now();
+        enter(&mut flow, now);
+        look_for(&mut flow, "anna");
+        enter(&mut flow, now + Duration::from_secs(1));
+        assert_eq!(flow.view().button.unwrap().program, Some("Browser"));
+        if hides {
+            flow.on(Input::ForgetProgram);
+            assert_eq!(flow.view().button.unwrap().program, None);
+        }
+        let to_do = enter(&mut flow, now + Duration::from_secs(2));
+        // The foot of the picture is written from this.
+        let foot = flow.take().program.clone().unwrap_or_default();
+        format!("{to_do:?} {foot}").matches("Browser").count()
+    };
+    assert_eq!(with(true), 0);
+    assert!(with(false) > 1, "else there is nothing to hide");
+}
+
+#[test]
+fn command_c_copies_and_tells_nobody() {
+    let mut flow = with_three(true);
+    arrives(&mut flow);
+    flow.on(there(vec![person("anna", "1a", true)]));
+    let now = Instant::now();
+    enter(&mut flow, now);
+    look_for(&mut flow, "anna");
+    enter(&mut flow, now + Duration::from_secs(1));
+    assert!(matches!(next(&flow), Next::Go(to) if to.contains("anna")));
+    let to_do = flow.on(Input::OnlyClipboard);
+    assert!(to_do.iter().any(|act| matches!(act, Do::Finish { .. })), "{to_do:?}");
+    assert!(!to_do.iter().any(|act| matches!(act, Do::Send { .. })), "{to_do:?}");
+}
+
+#[test]
 fn every_way_out_leaves() {
-    for out in [Input::Escape, Input::LostKeyboard, Input::End] {
+    for out in [Input::Escape, Input::LostKeyboard, Input::Key(take())] {
         let mut flow = Flow::new(true, None, Memory::default());
-        flow.on(Input::Key(take()));
+        key(&mut flow);
         assert_eq!(flow.on(out.clone()), [Do::Leave { kept: None }]);
         assert_eq!(flow.last(), None, "nothing was drawn, nothing is kept");
 
         let mut flow = with_three(true);
-        flow.on(Input::Picture(Ok(())));
+        arrives(&mut flow);
         assert!(flow.on(out.clone()).iter().any(|d| matches!(d, Do::Leave { kept: Some(_) })));
         assert!(flow.last().is_some());
         assert_eq!(flow.state(), &State::Waiting);
     }
     let mut flow = with_three(true);
-    let to_do = flow.on(Input::Picture(Err("no picture".into())));
-    assert!(to_do.contains(&Do::Leave { kept: None }));
-    assert!(to_do.contains(&Do::Say("no picture".into())));
+    let number = flow.picture();
+    let to_do = flow.on(Input::Picture { number, got: Err("macOS gave none".into()) });
+    let said = Do::Say("No picture: macOS gave none.".into());
+    assert_eq!(to_do, [Do::CloseEdit, Do::Leave { kept: None }, said]);
+}
+
+#[test]
+fn what_must_never_be_seen_stops_the_picture_before_and_after() {
+    let why = || Some("No picture: Vault can be seen.".to_owned());
+    let mut flow = Flow::new(true, None, Memory::default());
+    flow.on(Input::Key(take()));
+    assert_eq!(flow.on(Input::Looked(why())), [Do::Say(why().unwrap())], "nothing is taken");
+    assert_eq!(flow.state(), &State::Waiting);
+    // It comes up between the two looks, while somebody is marking already.
+    key(&mut flow);
+    drag(&mut flow, point(100.0, 100.0), point(300.0, 200.0));
+    let number = flow.picture();
+    flow.on(Input::Picture { number, got: Ok(()) });
+    let to_do = flow.on(Input::Looked(why()));
+    let said = "No picture: Vault can be seen. The one just taken is thrown away.";
+    assert_eq!(to_do, [Do::CloseEdit, Do::Leave { kept: None }, Do::Say(said.into())]);
+    assert_eq!((flow.state(), flow.last()), (&State::Waiting, None), "it is not kept either");
+    assert_eq!(flow.on(Input::Looked(None)), [], "an answer that nobody waits for");
+}
+
+#[test]
+fn a_late_picture_is_nobodys() {
+    let mut flow = Flow::new(false, None, Memory::default());
+    key(&mut flow);
+    let late = flow.picture();
+    flow.on(Input::Escape);
+    let comes = |number, got| Input::Picture { number, got };
+    assert_eq!(flow.on(comes(late, Ok(()))), [Do::LetGo], "after the layer has gone");
+    key(&mut flow);
+    assert_eq!(flow.on(comes(late, Ok(()))), [Do::LetGo], "and at the next one");
+    let failed = comes(late, Err("it went wrong".into()));
+    assert_eq!(flow.on(failed), [Do::LetGo], "nor does it end the next one");
+    arrives(&mut flow);
+    let number = flow.picture();
+    assert_eq!(flow.on(comes(number, Ok(()))), [Do::LetGo], "nor does one come twice");
+    let too_long = comes(number, Err("macOS did not answer".into()));
+    assert_eq!(flow.on(too_long), [Do::LetGo], "nor is one that is there ended by waiting for it");
+    assert_eq!(flow.state(), &State::Open);
+}
+
+#[test]
+fn the_last_one_opens_only_on_its_own_screen() {
+    let mut flow = with_three(false);
+    arrives(&mut flow);
+    flow.on(Input::Escape);
+    let last = flow.last();
+    let smaller = Frame { width_px: FRAME.width_px - 2, ..FRAME };
+    for screens in [vec![], vec![(2, FRAME)], vec![(1, smaller), (2, FRAME)]] {
+        let said = flow.on(Input::OpenLast(screens));
+        assert!(matches!(&said[..], [Do::Say(why)] if why.contains("not there now")), "{said:?}");
+        assert_eq!(flow.last(), last, "it waits for its screen");
+    }
+    assert_eq!(open_last(&mut flow)[0], Do::ShowLast(last.unwrap()));
+    assert_eq!((flow.take().screen, flow.marks().len()), (1, 3));
 }
 
 fn sent_to(to_do: &[Do], name: &str) -> u64 {
@@ -418,10 +580,224 @@ fn sent_to(to_do: &[Do], name: &str) -> u64 {
     sent.unwrap_or_else(|| panic!("nothing goes to {name}: {to_do:?}"))
 }
 
+fn sent(picture: u64, answer: Answer) -> Input {
+    Input::Sent { picture, answer, at: "19:52".into() }
+}
+
+fn was_opened(picture: u64, opened: Option<bool>, at: &str) -> Input {
+    Input::Opened { picture, opened, at: at.into() }
+}
+
+/// Three regions, sent to anna: the picture's number, and what is done once her mailbox has it.
+fn told_as(flow: &mut Flow, number: &str) -> (u64, Vec<Do>) {
+    arrives(flow);
+    flow.on(there(vec![person("anna", "1a", true), person("bert", "2b", true)]));
+    let now = Instant::now();
+    enter(flow, now);
+    look_for(flow, "anna");
+    enter(flow, now + Duration::from_secs(1));
+    let picture = sent_to(&enter(flow, now + Duration::from_secs(2)), "anna");
+    (picture, flow.on(sent(picture, Answer::TakenAs(number.into()))))
+}
+
+#[test]
+fn a_letter_that_was_read_says_so_once() {
+    let mut flow = with_three(true);
+    let (picture, to_do) = told_as(&mut flow, "7");
+    let [Do::Told(words), Do::AskFor { picture: of, target: 0, letter }] = &to_do[..] else {
+        panic!("{to_do:?}")
+    };
+    assert_eq!((words.as_str(), *of, letter.as_str()), ("Told anna", picture, "7"));
+    assert_eq!(flow.asks_for(), Some((picture, 0, "7")));
+    assert_eq!(flow.last_letter().unwrap(), "Told anna at 19:52");
+    assert_eq!(flow.on(was_opened(picture, Some(false), "19:53")), []);
+    assert_eq!(flow.last_letter().unwrap(), "Told anna at 19:52, not read by 19:53");
+    assert_eq!(flow.on(was_opened(picture + 1, Some(true), "19:54")), [], "that is another one");
+    let read = flow.on(was_opened(picture, Some(true), "19:54"));
+    assert_eq!(read, [Do::Say("anna has read it".into())]);
+    assert_eq!(flow.last_letter().unwrap(), "Told anna at 19:52, read by 19:54");
+    assert_eq!((flow.asks_for(), flow.can_tell_another()), (None, false));
+    assert_eq!(flow.on(was_opened(picture, Some(false), "19:55")), [], "it stays read");
+    assert_eq!(flow.on(Input::AskedEnough(picture)), []);
+    assert_eq!(flow.last_letter().unwrap(), "Told anna at 19:52, read by 19:54");
+}
+
+#[test]
+fn what_nobody_reads_can_go_to_somebody_else() {
+    let mut flow = with_three(true);
+    let (picture, _) = told_as(&mut flow, "7");
+    flow.on(was_opened(picture, Some(false), "19:57"));
+    let to_do = flow.on(Input::AskedEnough(picture));
+    assert_eq!(to_do, [Do::NotRead("anna has not read it yet".into(), true)]);
+    assert!(flow.can_tell_another());
+
+    // A picture later the same one comes back, with everybody to choose from.
+    key(&mut flow);
+    arrives(&mut flow);
+    drag(&mut flow, point(100.0, 100.0), point(300.0, 200.0));
+    flow.on(Input::Escape);
+    let to_do = flow.on(Input::TellAnother(vec![(1, take().frame)]));
+    assert_eq!(to_do[0], Do::ShowLast(picture));
+    assert!(to_do.contains(&Do::AskWho) && to_do.contains(&Do::Find), "{to_do:?}");
+    assert_eq!((flow.marks().len(), flow.state()), (3, &State::Choosing));
+    look_up(&mut flow, "bert");
+    let now = Instant::now() + Duration::from_secs(60);
+    enter(&mut flow, now);
+    sent_to(&enter(&mut flow, now + Duration::from_secs(1)), "bert");
+    // Whoever opens the menu later is told how it stands, and nothing pops up any more.
+    assert_eq!(flow.on(was_opened(picture, Some(true), "20:30")), []);
+    assert_eq!(flow.last_letter().unwrap(), "Told anna at 19:52, read by 20:30");
+}
+
+#[test]
+fn at_a_locked_screen_nobody_asks_and_later_the_menu_does() {
+    for forget in [Forget::Finished, Forget::All] {
+        let mut flow = with_three(true);
+        let (picture, _) = told_as(&mut flow, "7");
+        assert_eq!(flow.waits_for(), Some(picture));
+        flow.on(was_opened(picture, Some(false), "19:53"));
+        flow.on(Input::Forget(forget));
+        assert_eq!((flow.waits_for(), flow.can_tell_another()), (None, false), "the picture went");
+        assert_eq!(flow.on(Input::AskedEnough(picture)), []);
+        assert_eq!(flow.on(Input::TellAnother(vec![(1, take().frame)])), []);
+        assert_eq!(flow.last_letter().unwrap(), "Told anna at 19:52, not read by 19:53");
+        assert_eq!(flow.asks_for(), Some((picture, 0, "7")));
+        assert_eq!(flow.on(was_opened(picture, Some(true), "20:30")), [], "in the menu alone");
+        assert_eq!(flow.last_letter().unwrap(), "Told anna at 19:52, read by 20:30");
+    }
+    let mut flow = with_three(true);
+    let (picture, _) = told_as(&mut flow, "7");
+    flow.on(Input::Forget(Forget::One(picture)));
+    assert_eq!(flow.waits_for(), Some(picture), "its ten minutes are not the letter's");
+    // Where nobody could look, nothing is said, and somebody asks again.
+    assert_eq!(flow.on(was_opened(picture, None, "19:53")), []);
+    assert_eq!(flow.waits_for(), Some(picture));
+    assert_eq!(flow.on(Input::AskedEnough(picture)), [], "nor that nobody has read it");
+    assert_eq!(flow.last_letter().unwrap(), "Told anna at 19:52");
+    assert_eq!(flow.on(was_opened(picture, Some(false), "20:01")), []);
+    flow.on(was_opened(picture, None, "20:02"));
+    assert_eq!(flow.last_letter().unwrap(), "Told anna at 19:52, not read by 20:01");
+}
+
+/// One more region, sent to whoever the button names, or to this one.
+fn send_another(flow: &mut Flow, name: &str) -> u64 {
+    key(flow);
+    arrives(flow);
+    drag(flow, point(100.0, 100.0), point(300.0, 200.0));
+    let now = Instant::now() + Duration::from_secs(60);
+    enter(flow, now);
+    look_for(flow, name);
+    enter(flow, now + Duration::from_secs(1));
+    sent_to(&enter(flow, now + Duration::from_secs(2)), name)
+}
+
+#[test]
+fn what_is_said_is_about_the_letter_that_was_sent_last() {
+    let mut flow = with_three(true);
+    let (first, _) = told_as(&mut flow, "7");
+    flow.on(was_opened(first, Some(false), "19:53"));
+    let second = send_another(&mut flow, "anna");
+    assert_eq!(flow.waits_for(), None, "from now on a word would be about the second");
+    assert_eq!(flow.on(was_opened(first, Some(true), "19:54")), []);
+    let answer = Answer::Refused("the line is away".into());
+    let to_do = flow.on(Input::Sent { picture: second, answer, at: "19:55".into() });
+    assert!(matches!(&to_do[..], [Do::NotTold(..)]), "{to_do:?}");
+    assert_eq!(flow.last_letter().unwrap(), "anna was not told at 19:55");
+    assert_eq!(flow.on(was_opened(first, Some(true), "19:56")), []);
+    assert_eq!(flow.last_letter().unwrap(), "anna was not told at 19:55");
+    assert!(flow.can_tell_another(), "the one that nobody has got");
+    assert_eq!(flow.on(Input::TellAnother(vec![(1, take().frame)]))[0], Do::ShowLast(second));
+}
+
+#[test]
+fn an_answer_that_comes_late_is_not_about_the_letter_after_it() {
+    let mut flow = with_three(true);
+    arrives(&mut flow);
+    flow.on(there(vec![person("anna", "1a", true), person("bert", "2b", true)]));
+    let now = Instant::now();
+    enter(&mut flow, now);
+    look_for(&mut flow, "anna");
+    enter(&mut flow, now + Duration::from_secs(1));
+    let zeroth = sent_to(&enter(&mut flow, now + Duration::from_secs(2)), "anna");
+    let first = send_another(&mut flow, "anna");
+    let between = flow.on(sent(zeroth, Answer::TakenAs("6".into())));
+    assert_eq!(between, [Do::Told("Told anna".into())], "another is on its way");
+    assert_eq!((flow.waits_for(), flow.last_letter()), (None, None));
+    let second = send_another(&mut flow, "bert");
+    flow.on(sent(second, Answer::TakenAs("8".into())));
+    assert_eq!(flow.waits_for(), Some(second));
+    let late = flow.on(sent(first, Answer::TakenAs("7".into())));
+    assert_eq!(late, [Do::Told("Told anna".into())], "and nobody asks for that one");
+    assert_eq!(flow.asks_for(), Some((second, 0, "8")));
+    assert_eq!(flow.last_letter().unwrap(), "Told bert at 19:52");
+    // A list that asks nobody whether a letter was read leaves no line behind.
+    let third = send_another(&mut flow, "bert");
+    flow.on(sent(third, Answer::Taken));
+    assert_eq!((flow.last_letter(), flow.waits_for()), (None, None));
+}
+
+#[test]
+fn a_practice_keeps_to_its_page_and_to_itself() {
+    let page = Rect { x: 500.0, y: 300.0, width: 460.0, height: 280.0 };
+    let anna = person("Anna", "a1", true);
+    let mut flow = Flow::new(true, Some((0, "Anna".into())), Memory::default());
+    flow.on(there(vec![anna]));
+    // Of the screen nothing is in it: nobody looks for what must not be seen, and nobody is asked for.
+    let begins = flow.on(Input::Key(Take { only: Some(page), ..take() }));
+    assert_eq!(begins, [Do::Catch(1), Do::Show, Do::Redraw]);
+    let comes = flow.on(Input::Picture { number: 1, got: Ok(()) });
+    assert_eq!(comes[0], Do::Hold(1));
+    let places = |flow: &Flow| flow.view().regions;
+
+    // Beside the page nothing begins, neither with a click nor with a drag onto it.
+    for to in [point(100.0, 100.0), point(700.0, 400.0)] {
+        assert_eq!(opened(&drag(&mut flow, point(100.0, 100.0), to)), None);
+        assert!(places(&flow).is_empty());
+    }
+    // One that is drawn far out of it ends at its end.
+    drag(&mut flow, point(600.0, 400.0), point(5000.0, -5000.0));
+    let first = Rect { x: 600.0, y: 300.0, width: 360.0, height: 100.0 };
+    assert_eq!(places(&flow), [first]);
+    // Moved, or pulled by a side, it stays there as well.
+    drag(&mut flow, point(700.0, 350.0), point(-5000.0, 5000.0));
+    let moved = Rect { x: 500.0, y: 480.0, ..first };
+    assert_eq!(places(&flow), [moved]);
+    drag(&mut flow, point(860.0, 530.0), point(5000.0, 530.0));
+    assert_eq!(places(&flow), [Rect { width: 460.0, ..moved }]);
+    // Letters without a region are about the page, and not about the screen.
+    flow.on(Input::Backspace);
+    assert!(places(&flow).is_empty());
+    flow.on(Input::Letters("All of it".into()));
+    assert_eq!(places(&flow), [page]);
+
+    // Nobody can be told, though somebody is there.
+    let now = Instant::now();
+    enter(&mut flow, now);
+    let button = flow.view().button.expect("the button stands");
+    assert_eq!((button.next, button.crop), (Next::Go("Copy as picture".into()), page));
+    assert!(!button.can_choose);
+    assert_eq!(flow.on(Input::Else { back: false }), []);
+    let to_do = enter(&mut flow, now + Duration::from_secs(2));
+    assert!(
+        matches!(&to_do[..], [Do::Finish { crop, .. }, Do::Leave { kept: None }] if *crop == page)
+    );
+    assert_eq!(flow.last(), None, "there is no last one to open");
+
+    // The next one is of the whole screen again.
+    key(&mut flow);
+    arrives(&mut flow);
+    drag(&mut flow, point(100.0, 100.0), point(200.0, 200.0));
+    assert_eq!(places(&flow).len(), 1);
+    assert_eq!(
+        flow.view().button.expect("the button stands").next,
+        Next::First("Done with 1".into())
+    );
+}
+
 #[test]
 fn a_letter_that_comes_back_loses_nothing() {
     let mut flow = with_three(true);
-    flow.on(Input::Picture(Ok(())));
+    arrives(&mut flow);
     flow.on(there(vec![person("anna", "1a", true)]));
     let now = Instant::now();
     enter(&mut flow, now);
@@ -431,30 +807,129 @@ fn a_letter_that_comes_back_loses_nothing() {
     let first = sent_to(&to_do, "anna");
     // While it is on its way, the owner makes two more pictures.
     for _ in 0..2 {
-        flow.on(Input::Key(take()));
-        flow.on(Input::Picture(Ok(())));
+        key(&mut flow);
+        arrives(&mut flow);
         drag(&mut flow, point(100.0, 100.0), point(300.0, 200.0));
         flow.on(Input::Escape);
     }
     assert_ne!(flow.last(), Some(first));
     let answer = Answer::Refused("the line is away".into());
-    let to_do = flow.on(Input::Sent { picture: first, answer });
-    let [Do::NotTold(why)] = &to_do[..] else { panic!("{to_do:?}") };
+    let to_do = flow.on(sent(first, answer));
+    let [Do::NotTold(why, None)] = &to_do[..] else { panic!("{to_do:?}") };
     assert!(why.starts_with("anna was not told: the line is away. Nothing is lost"), "{why}");
-    assert_eq!(flow.on(Input::OpenLast)[0], Do::ShowLast(first));
+    let to_do = open_last(&mut flow);
+    assert_eq!(to_do[0], Do::ShowLast(first));
+    assert!(to_do.contains(&Do::AskWho), "anna may be somebody else by now, or gone");
     assert_eq!(flow.marks().len(), 3, "all three regions are there again");
+}
+
+#[test]
+fn a_letter_that_cannot_leave_this_mac_says_where_to_read_on() {
+    let mut flow = with_three(true);
+    arrives(&mut flow);
+    flow.on(there(vec![person("anna", "1a", true)]));
+    let now = Instant::now();
+    enter(&mut flow, now);
+    look_for(&mut flow, "anna");
+    enter(&mut flow, now + Duration::from_secs(1));
+    let picture = sent_to(&enter(&mut flow, now + Duration::from_secs(2)), "anna");
+    let answer = Answer::KeptIn("No route to host".into());
+    let to_do = flow.on(sent(picture, answer));
+    let [Do::NotTold(why, Some(page))] = &to_do[..] else { panic!("{to_do:?}") };
+    assert!(
+        why.contains("No route to host. macOS may") && why.contains("Nothing is lost"),
+        "{why}"
+    );
+    let guide = include_str!("../../../docs/tell-an-agent.md");
+    let heading = |line: &str| line.strip_prefix("## ").map(|l| l.to_lowercase().replace(' ', "-"));
+    let place = page.split_once("/docs/tell-an-agent.md#").unwrap().1;
+    assert!(guide.lines().filter_map(heading).any(|heading| heading == place), "{place}");
+}
+
+#[test]
+fn a_picture_is_kept_for_a_while_and_no_longer() {
+    let mut flow = with_three(false);
+    arrives(&mut flow);
+    let first = flow.picture();
+    enter(&mut flow, Instant::now());
+    enter(&mut flow, Instant::now() + Duration::from_secs(1));
+    assert_eq!(flow.last(), Some(first), "copied, and it can be opened again");
+    // Its ten minutes end while it is open, or was opened and left again: that began new ones.
+    assert_eq!(open_last(&mut flow)[0], Do::ShowLast(first));
+    flow.on(Input::Forget(Forget::One(first)));
+    flow.on(Input::Escape);
+    let again = flow.last().expect("it is there again");
+    assert_ne!(again, first);
+    flow.on(Input::Forget(Forget::One(first)));
+    assert!(flow.keeps(again));
+    assert_eq!(flow.on(Input::Forget(Forget::One(again))), [Do::LetGo]);
+    assert_eq!((flow.last(), flow.keeps(again)), (None, false));
+    assert_eq!(open_last(&mut flow), []);
+}
+
+/// Makes one with a region and leaves it.
+fn one_left_by(flow: &mut Flow, way: Input) -> u64 {
+    key(flow);
+    arrives(flow);
+    drag(flow, point(100.0, 100.0), point(300.0, 200.0));
+    let picture = flow.picture();
+    flow.on(way);
+    assert_eq!(flow.last(), Some(picture));
+    picture
+}
+
+#[test]
+fn only_what_somebody_was_in_the_middle_of_outlives_a_locked_screen() {
+    let mut flow = Flow::new(false, None, Memory::default());
+    let away = || Input::Forget(Forget::Finished);
+    for way in [Input::Escape, Input::Key(take())] {
+        one_left_by(&mut flow, way.clone());
+        assert_eq!(flow.on(away()), [Do::LetGo]);
+        assert_eq!(flow.last(), None, "{way:?} is a way to put it away");
+    }
+    let open = one_left_by(&mut flow, Input::LostKeyboard);
+    let put_away = one_left_by(&mut flow, Input::Escape);
+    flow.on(away());
+    assert_eq!((flow.keeps(open), flow.keeps(put_away)), (true, false));
+    assert_eq!(open_last(&mut flow)[0], Do::ShowLast(open));
+    assert_eq!(flow.marks().len(), 1);
+    // Whatever is on a list that has changed may be on any of them.
+    flow.on(Input::LostKeyboard);
+    flow.on(Input::Forget(Forget::All));
+    assert_eq!(flow.last(), None);
+}
+
+#[test]
+fn a_letter_that_came_back_outlives_a_locked_screen() {
+    let mut flow = with_three(true);
+    arrives(&mut flow);
+    flow.on(there(vec![person("anna", "1a", true)]));
+    let now = Instant::now();
+    enter(&mut flow, now);
+    look_for(&mut flow, "anna");
+    enter(&mut flow, now + Duration::from_secs(1));
+    let picture = sent_to(&enter(&mut flow, now + Duration::from_secs(2)), "anna");
+    let answer = Answer::Refused("the line is away".into());
+    let to_do = flow.on(sent(picture, answer));
+    assert!(matches!(&to_do[..], [Do::NotTold(why, None)] if why.contains("Nothing is lost")));
+    flow.on(Input::Forget(Forget::Finished));
+    assert_eq!(open_last(&mut flow)[0], Do::ShowLast(picture), "as it was said");
 }
 
 fn look_for(flow: &mut Flow, name: &str) {
     flow.on(Input::Else { back: false });
+    look_up(flow, name);
+}
+
+fn look_up(flow: &mut Flow, name: &str) {
     flow.on(Input::Text(name.into()));
 }
 
 #[test]
 fn typing_without_a_region_is_about_the_whole_screen() {
     let mut flow = Flow::new(true, None, Memory::default());
-    flow.on(Input::Key(take()));
-    flow.on(Input::Picture(Ok(())));
+    key(&mut flow);
+    arrives(&mut flow);
     assert_eq!(flow.view().dimmed.len(), 1, "all is dark at first");
     assert_eq!(opened(&flow.on(Input::Letters("N".into()))), Some((0, "N")));
     flow.on(Input::Text("Nice".into()));
@@ -560,8 +1035,8 @@ fn the_first_contact_is_offered_while_nobody_was_told() {
     let first = person("front-desk", "1a", true);
     let mut flow = Flow::new(true, Some((0, "front-desk".into())), Memory::default());
     flow.on(there(vec![person("anna", "2b", true), first]));
-    flow.on(Input::Key(take()));
-    flow.on(Input::Picture(Ok(())));
+    key(&mut flow);
+    arrives(&mut flow);
     drag(&mut flow, point(100.0, 100.0), point(300.0, 200.0));
     let now = Instant::now();
     enter(&mut flow, now);
@@ -584,7 +1059,7 @@ fn only_the_named_one_is_told_and_only_once() {
     let people =
         [person("anna", "1a", true), person("bert", "2b", true), person("far", "3c", false)];
     let mut flow = with_three(true);
-    flow.on(Input::Picture(Ok(())));
+    arrives(&mut flow);
     flow.on(there(people.to_vec()));
     let mut now = Instant::now();
     enter(&mut flow, now);
@@ -617,9 +1092,9 @@ fn only_the_named_one_is_told_and_only_once() {
     assert!(matches!(to_do.last(), Some(Do::Leave { kept: Some(_) })), "gone at once: {to_do:?}");
     assert_eq!(enter(&mut flow, later()), [], "once");
     assert_eq!(flow.on(Input::Copied { picture, done: true }), [], "both are said at once");
-    let to_do = flow.on(Input::Sent { picture, answer: Answer::Taken });
+    let to_do = flow.on(sent(picture, Answer::Taken));
     assert_eq!(to_do, [Do::Told("Told anna, and copied as picture".into())]);
-    assert_eq!(flow.on(Input::Sent { picture, answer: Answer::Taken }), [], "said once");
+    assert_eq!(flow.on(sent(picture, Answer::Taken)), [], "said once");
 
     let likely = flow.memory().likeliest(&people).map(|p| p.name);
     assert_eq!(likely.as_deref(), Some("anna"));
@@ -631,7 +1106,7 @@ fn only_the_named_one_is_told_and_only_once() {
 fn several_targets_stand_in_one_list() {
     let claude = Person { target: 1, ..person("Claude", "", true) };
     let mut flow = with_three(true);
-    flow.on(Input::Picture(Ok(())));
+    arrives(&mut flow);
     let now = Instant::now();
     enter(&mut flow, now);
     // The one without a list is there first, whatever its place in the file.
@@ -654,8 +1129,8 @@ fn several_targets_stand_in_one_list() {
 #[test]
 fn backspace_takes_away_what_is_being_drawn() {
     let mut flow = Flow::new(false, None, Memory::default());
-    flow.on(Input::Key(take()));
-    flow.on(Input::Picture(Ok(())));
+    key(&mut flow);
+    arrives(&mut flow);
     let half = |flow: &mut Flow| {
         flow.on(Input::Press { at: point(500.0, 300.0), near: 6.0 });
         flow.on(Input::Drag { at: point(700.0, 420.0), free: true });
@@ -689,7 +1164,7 @@ fn the_field_shows_what_the_comment_holds() {
 #[test]
 fn a_name_is_shown_in_the_order_it_is_written() {
     let mut flow = with_three(true);
-    flow.on(Input::Picture(Ok(())));
+    arrives(&mut flow);
     enter(&mut flow, Instant::now());
     // With its sign the first one would read "bert" as well.
     flow.on(there(vec![person("\u{202E}treb", "9z", true), person("bert", "2b", true)]));
@@ -701,22 +1176,22 @@ fn a_name_is_shown_in_the_order_it_is_written() {
 fn somebody_of_the_same_name_on_another_list_is_somebody_else() {
     let other = Person { target: 1, ..person("anna", "", true) };
     let mut flow = with_three(true);
-    flow.on(Input::Picture(Ok(())));
+    arrives(&mut flow);
     flow.on(there(vec![person("anna", "1a", true)]));
     let now = Instant::now();
     enter(&mut flow, now);
     look_for(&mut flow, "anna");
     enter(&mut flow, now + Duration::from_secs(1));
     let to_do = enter(&mut flow, now + Duration::from_secs(2));
-    flow.on(Input::Sent { picture: sent_to(&to_do, "anna"), answer: Answer::Taken });
+    flow.on(sent(sent_to(&to_do, "anna"), Answer::Taken));
 
     // After a new start the other one is there at once, and a first contact as well. The list of the
     // one who was told is slow.
     let after_a_start = || {
         let mut flow = Flow::new(true, Some((1, "anna".into())), flow.memory().clone());
         flow.on(Input::People { target: 1, people: vec![other.clone()] });
-        flow.on(Input::Key(take()));
-        flow.on(Input::Picture(Ok(())));
+        key(&mut flow);
+        arrives(&mut flow);
         drag(&mut flow, point(100.0, 100.0), point(300.0, 200.0));
         flow
     };
@@ -744,12 +1219,13 @@ fn who_was_told_last_is_known_by_the_entry_and_not_by_its_place() {
         store.memory(targets).likeliest(&[on(0), on(1)]).map(|person| person.target)
     };
 
-    let from_before = r#"{"last":{"name":"Claude","ref":""}}"#;
-    fs::write(home.join("last-sent.json"), from_before).unwrap();
-    assert_eq!(told(&behind), None, "it does not say which of the two");
+    let write = |last: Value| {
+        fs::write(home.join("last-sent.json"), json!({ "last": last }).to_string()).unwrap();
+    };
+    write(json!({ "name": "Claude", "ref": "" }));
+    assert_eq!((told(&alone), told(&behind)), (None, None), "it does not say which one it was");
+    write(json!({ "name": "Claude", "ref": "", "entry": alone[0].fingerprint() }));
     assert_eq!(told(&alone), Some(0));
-
-    store.save(&store.memory(&alone), &alone).unwrap();
     assert_eq!(told(&behind), Some(1), "the same entry, though another Claude has its place now");
     let without = &behind[..1];
     assert_eq!(told(without), None, "the entry is gone");
@@ -763,7 +1239,7 @@ fn who_was_told_last_is_known_by_the_entry_and_not_by_its_place() {
 #[test]
 fn in_the_place_of_a_lost_choice_nobody_else_is_offered() {
     let mut flow = with_three(true);
-    flow.on(Input::Picture(Ok(())));
+    arrives(&mut flow);
     let both = vec![person("anna", "1a", true), person("bert", "2b", true)];
     flow.on(there(both.clone()));
     let now = Instant::now();
@@ -771,10 +1247,10 @@ fn in_the_place_of_a_lost_choice_nobody_else_is_offered() {
     look_for(&mut flow, "bert");
     enter(&mut flow, now + Duration::from_secs(1));
     let to_do = enter(&mut flow, now + Duration::from_secs(2));
-    flow.on(Input::Sent { picture: sent_to(&to_do, "bert"), answer: Answer::Taken });
+    flow.on(sent(sent_to(&to_do, "bert"), Answer::Taken));
 
-    flow.on(Input::Key(take()));
-    flow.on(Input::Picture(Ok(())));
+    key(&mut flow);
+    arrives(&mut flow);
     drag(&mut flow, point(100.0, 100.0), point(300.0, 200.0));
     enter(&mut flow, now + Duration::from_secs(3));
     assert_eq!(next(&flow), Next::Go("Tell bert".into()), "told last");
@@ -789,17 +1265,17 @@ fn in_the_place_of_a_lost_choice_nobody_else_is_offered() {
 #[test]
 fn a_new_list_never_names_somebody_under_the_finger() {
     let mut memory = with_three(true);
-    memory.on(Input::Picture(Ok(())));
+    arrives(&mut memory);
     memory.on(there(vec![person("anna", "1a", true)]));
     let now = Instant::now();
     enter(&mut memory, now);
     look_for(&mut memory, "anna");
     enter(&mut memory, now + Duration::from_secs(1));
     let to_do = enter(&mut memory, now + Duration::from_secs(2));
-    memory.on(Input::Sent { picture: sent_to(&to_do, "anna"), answer: Answer::Taken });
+    memory.on(sent(sent_to(&to_do, "anna"), Answer::Taken));
 
     let mut flow = Flow::new(true, None, memory.memory().clone());
-    flow.on(Input::Key(take()));
+    key(&mut flow);
     drag(&mut flow, point(100.0, 100.0), point(300.0, 200.0));
     enter(&mut flow, now);
     let nobody = Next::Go("Copy as picture".into());
@@ -871,18 +1347,16 @@ fn the_list_and_the_letter() {
 
     let flow = with_three(true);
     let store = Store::new(folder.join("home"));
-    // A file of an earlier version, which kept the names of programs as well.
-    let known =
-        r#"{"last":{"name":"anna","ref":"b2"},"by_program":{"Diary":{"name":"far","ref":"f6"}}}"#;
+    let known = json!({ "name": "anna", "ref": "b2", "entry": target.fingerprint() });
     let remembered = folder.join("home/last-sent.json");
     fs::create_dir_all(folder.join("home")).unwrap();
-    fs::write(&remembered, known).unwrap();
+    fs::write(&remembered, json!({ "last": known, "by_program": { "Diary": "far" } }).to_string())
+        .unwrap();
     let memory = store.memory(from_ref(&target));
     assert_eq!(memory.likeliest(&people).map(|p| p.name).as_deref(), Some("anna"));
     store.save(&memory, from_ref(&target)).unwrap();
     let kept: Value = serde_json::from_str(&fs::read_to_string(&remembered).unwrap()).unwrap();
-    let wanted = json!({ "last": { "name": "anna", "ref": "b2", "entry": target.fingerprint() } });
-    assert_eq!(kept, wanted, "no program is named any more");
+    assert_eq!(kept, json!({ "last": known }), "and nothing else, such as a program's name");
     let crop = Rect { x: 0.0, y: 100.0, width: 1000.0, height: 500.0 };
     let data = flow::data(flow.take(), flow.marks(), crop);
     let attachments = store.keep(b"raw", &data, None).unwrap();
@@ -939,7 +1413,7 @@ fn card() -> Edges {
     let (wide, high) = (FRAME.width_px as usize, FRAME.height_px as usize);
     let mut rgba = vec![255_u8; wide * high * 4];
     for y in 600..1000 {
-        for pixel in rgba[(y * wide + 800) * 4..(y * wide + 1400) * 4].chunks_exact_mut(4) {
+        for pixel in rgba[(y * wide + 800) * 4..(y * wide + 1400) * 4].as_chunks_mut::<4>().0 {
             pixel[..3].fill(120);
         }
     }
@@ -949,8 +1423,8 @@ fn card() -> Edges {
 
 fn with_edges(edges: &Edges) -> Flow {
     let mut flow = Flow::new(false, None, Memory::default());
-    flow.on(Input::Key(take()));
-    flow.on(Input::Picture(Ok(())));
+    key(&mut flow);
+    arrives(&mut flow);
     let picture = flow.picture();
     assert_eq!(flow.on(Input::Edges { picture, edges: edges.clone() }), []);
     flow
@@ -991,7 +1465,7 @@ fn an_edge_near_the_hand_catches_the_frame() {
     // The edges of a picture from before catch nothing.
     let old = flow.picture();
     flow.on(Input::Escape);
-    flow.on(Input::Key(take()));
+    key(&mut flow);
     flow.on(Input::Edges { picture: old, edges });
     drag(&mut flow, point(380.0, 280.0), point(697.0, 497.0));
     assert_eq!(right(&flow), 697.0);

@@ -35,7 +35,7 @@ use std::time::Instant;
 /// show themselves there, and a comment can be spoken.
 const LEVEL: isize = 100;
 /// The colour of the dark sheet.
-const DARK: u32 = 0x0C0E0F;
+pub const DARK: u32 = 0x0C0E0F;
 /// How far from an edge, in points, a press still takes it.
 const NEAR: f32 = 8.0;
 
@@ -891,11 +891,15 @@ impl Layer {
         let by_itself = matches!(
             input,
             Input::Hover(_)
-                | Input::Picture(_)
+                | Input::Looked(_)
+                | Input::Picture { .. }
                 | Input::People { .. }
                 | Input::Copied { .. }
                 | Input::Sent { .. }
+                | Input::Opened { .. }
+                | Input::AskedEnough(_)
                 | Input::Edges { .. }
+                | Input::Forget(_)
         );
         // The second half of the click that closes a comment does not end its flight.
         let of_a_click = matches!(input, Input::Drag { .. } | Input::Release { .. });
@@ -957,7 +961,22 @@ impl Layer {
                 self.window.makeFirstResponder(Some(stage));
                 stage.names().setHidden(true);
             }
-            _ => {}
+            // The app's part, and nothing on the layer changes with it.
+            Do::Look
+            | Do::Catch(_)
+            | Do::Show
+            | Do::Hold(_)
+            | Do::AskWho
+            | Do::ShowLast(_)
+            | Do::Finish { .. }
+            | Do::Send { .. }
+            | Do::Told(_)
+            | Do::NotTold(..)
+            | Do::AskFor { .. }
+            | Do::NotRead(..)
+            | Do::Leave { .. }
+            | Do::LetGo
+            | Do::Say(_) => {}
         }
     }
 
@@ -981,6 +1000,19 @@ impl Layer {
             crop.size.height,
         );
         (picture, place)
+    }
+
+    /// The way back: a place in the coordinates of the screens, on whole pixels of the layer.
+    pub fn found(&self, place: NSRect) -> Rect {
+        let (all, scale) = (self.window.frame(), f64::from(self.frame.scale));
+        let snap = |v: f64| ((v * scale).round() / scale) as f32;
+        let (top, height) = (all.origin.y + all.size.height, place.size.height);
+        Rect {
+            x: snap(place.origin.x - all.origin.x),
+            y: snap(top - place.origin.y - height),
+            width: snap(place.size.width),
+            height: snap(height),
+        }
     }
 
     /// Whether this place, in the coordinates of the screens, is on the screen of this layer.

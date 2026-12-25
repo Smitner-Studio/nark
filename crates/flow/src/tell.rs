@@ -60,7 +60,7 @@ pub fn telling(t: f64) -> Pose {
     };
     let aside = soft(over(t, ASIDE));
     Pose {
-        note: (fly < 1.0).then(|| fly * fly * (1.6 - 0.6 * fly)),
+        note: (fly < 1.0).then_some(fly * fly * (1.6 - 0.6 * fly)),
         hat: LIFT_UP * hat,
         tilt: LIFT_TILT * hat,
         squash,

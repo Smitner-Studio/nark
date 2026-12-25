@@ -1,6 +1,5 @@
 use crate::column::{Column, column};
 use crate::look::INK;
-use crate::look::sent::{BESIDE, LARGEST};
 use crate::region::rounded;
 use crate::text::lines_in;
 use crate::{Canvas, Frame, Letters, Mark, Origin, Point, Rect, Shape, shapes, text_outlines};
@@ -59,15 +58,10 @@ pub fn render_png(
     letters: &dyn Letters,
 ) -> Vec<u8> {
     let picture = render(picture, &shapes(marks, &picture.frame), crop);
-    let Some(column) = column(marks, origin, letters) else { return picture.png() };
-    let zoom = (picture.frame.width() / BESIDE).clamp(1.0, LARGEST);
-    // Many words are set smaller rather than far below the end of the picture.
-    let zooms =
-        std::iter::successors(Some(zoom), |zoom| (*zoom > 1.0).then(|| (zoom - 0.2).max(1.0)));
-    let scale = picture.frame.scale;
-    let fits = |frame: &Frame| frame.height_px <= picture.frame.height_px;
-    let frame = zooms.map(|zoom| column.frame(scale * zoom)).find(fits);
-    beside(&picture, &column, frame.unwrap_or(column.frame(scale))).png()
+    match column(marks, origin, letters, &picture.frame) {
+        Some(column) => beside(&picture, &column).png(),
+        None => picture.png(),
+    }
 }
 
 /// The part of the picture in `crop`, at full size, with `list` from [`shapes`] painted on it.
@@ -80,34 +74,34 @@ pub fn render(picture: &Picture, list: &[Shape], crop: Rect) -> Picture {
     for line in picture.rgba.chunks_exact(wide).take(bottom).skip(top) {
         rgba.extend_from_slice(&line[left * 4..right * 4]);
     }
-    let solid = rgba.chunks_exact(4).all(|p| p[3] == 255);
+    let solid = rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255);
     if !solid {
-        for p in rgba.chunks_exact_mut(4) {
+        for p in rgba.as_chunks_mut::<4>().0 {
             let c = ColorU8::from_rgba(p[0], p[1], p[2], p[3]).premultiply();
-            p.copy_from_slice(&[c.red(), c.green(), c.blue(), c.alpha()]);
+            *p = [c.red(), c.green(), c.blue(), c.alpha()];
         }
     }
     let (width_px, height_px) = ((right - left) as u32, (bottom - top) as u32);
     let frame = Frame { width_px, height_px, scale: whole.scale };
     paint(&mut rgba, frame, [left, top], list);
     if !solid {
-        for p in rgba.chunks_exact_mut(4) {
+        for p in rgba.as_chunks_mut::<4>().0 {
             let c = PremultipliedColorU8::from_rgba(p[0], p[1], p[2], p[3])
                 .expect("a pixmap is premultiplied")
                 .demultiply();
-            p.copy_from_slice(&[c.red(), c.green(), c.blue(), c.alpha()]);
+            *p = [c.red(), c.green(), c.blue(), c.alpha()];
         }
     }
     Picture { frame, rgba }
 }
 
 /// The picture on the left, untouched and at the top; the ground goes on below the shorter one.
-fn beside(picture: &Picture, column: &Column, frame: Frame) -> Picture {
+fn beside(picture: &Picture, column: &Column) -> Picture {
     let [_, r, g, b] = INK.to_be_bytes();
     let ground = |pixels: u32| [r, g, b, 255].repeat(pixels as usize);
     let left = picture.frame;
-    let height_px = left.height_px.max(frame.height_px);
-    let frame = Frame { height_px, ..frame };
+    let height_px = left.height_px.max(column.frame.height_px);
+    let frame = Frame { height_px, ..column.frame };
     let mut right = ground(frame.width_px * height_px);
     paint(&mut right, frame, [0, 0], &column.shapes);
     let mut canvas = Canvas { frame, rgba: &mut right };
@@ -207,9 +201,7 @@ impl Band<'_> {
         let row = self.frame.width_px as usize * 4;
         for (i, line) in self.rgba.chunks_exact_mut(row).enumerate() {
             if rows.contains(&(self.top + i)) {
-                for pixel in line[left * 4..right * 4].chunks_exact_mut(4) {
-                    pixel.copy_from_slice(&[r, g, b, 255]);
-                }
+                line[left * 4..right * 4].as_chunks_mut::<4>().0.fill([r, g, b, 255]);
             }
         }
     }

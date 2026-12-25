@@ -1,18 +1,39 @@
 #!/usr/bin/env bash
-# Put target/debug/nark into "target/Nark.ready" and sign it, with the certificate scripts/cert.sh
-# made when there is one, or the one IDENTITY names (IDENTITY=- is ad hoc); else ad hoc, and macOS
-# then takes every build for another app and asks for its permission again. This script makes no
-# certificate and opens nothing. It needs macOS 14 and Apple's command line tools.
+# Put target/debug/nark into "target/Nark.ready" and sign it: with the certificate of the Nark that is
+# installed, so that macOS keeps its permission, or the one scripts/cert.sh made, or the one IDENTITY
+# names (IDENTITY=- is ad hoc); else ad hoc, and macOS then takes every build for another app and asks
+# again. This script makes no certificate and opens nothing. It needs macOS 14 and Apple's command
+# line tools.
 set -euo pipefail
 
 root=$(CDPATH="" cd "$(dirname "$0")/.." && pwd)
+
+# The certificate of the Nark that is installed, by the number codesign and the keychain give it. macOS
+# goes by the certificate as well, and its name could stand on anybody's.
+installed() {
+  local app=${NARK_INTO:-/Applications}/Nark.app number="" dir
+  /usr/bin/codesign --verify --strict "$app" 2> /dev/null || return 0
+  dir=$(mktemp -d)
+  # The first of a chain is the certificate itself; an ad hoc signature has none.
+  /usr/bin/codesign -d --extract-certificates="$dir/c" "$app" 2> /dev/null || true
+  if [ -e "$dir/c0" ]; then number=$(/usr/bin/shasum "$dir/c0" | tr a-f A-F); fi
+  rm -rf "${dir:?}"
+  echo "${number%% *}"
+}
+
 identity=${IDENTITY:-}
 if [ -z "$identity" ]; then
-  name="Nark Local Signing"
-  if /usr/bin/security find-identity -v -p codesigning | grep -qF "\"$name\""; then
-    identity=$name
+  before=$(installed)
+  there=$(/usr/bin/security find-identity -v -p codesigning) || there=
+  if [ -n "$before" ] && grep -qF " $before \"" <<< "$there"; then
+    identity=$before
   else
-    identity=-
+    ours=$(sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\) "Nark Local Signing"$/\1/p' <<< "$there")
+    identity=${ours%%$'\n'*}
+    identity=${identity:--}
+    if [ -n "$before" ]; then
+      echo "bundle: the Nark you have is signed with a certificate that is not in your keychain. Once this one is installed, macOS asks for the screen again." >&2
+    fi
   fi
 fi
 id=studio.smitner.nark
@@ -41,7 +62,7 @@ if /usr/bin/pgrep -f "$app/Contents/MacOS/nark" > /dev/null; then
 fi
 free() {
   if /bin/ps -axo command= |
-    /usr/bin/grep -E "^([^ ]*/)?(bash|sh|zsh) [^ ]*scripts/(cert|install)\.sh|^([^ ]*/)?codesign " > /dev/null; then
+    /usr/bin/grep -E "^([^ ]*/)?(bash|sh|zsh) ([^-].*/)?scripts/(cert|install)\.sh( |$)|^([^ ]*/)?codesign " > /dev/null; then
     echo "bundle: something is being signed or installed now; try again after it" >&2
     exit 1
   fi
@@ -62,6 +83,7 @@ if /usr/bin/otool -L "$in/MacOS/nark" | grep -q /nix/store/; then
   exit 1
 fi
 cp "$root/crates/marks/font/LICENSE-Inter.txt" "$in/Resources/LICENSE-Inter.txt"
+cp "$root/crates/marks/font/OFL.txt" "$in/Resources/LICENSE-WorkSans.txt"
 cp "$root/LICENSE" "$in/Resources/LICENSE.txt"
 
 # The icon, in the sizes macOS draws it at.
@@ -105,8 +127,7 @@ if ! mv "$beside" "$app"; then
   exit 1
 fi
 rm -rf "${old:?}"
-if [ "$identity" = - ]; then
-  echo "bundle: ok $version $commit signed=ad-hoc $app"
-else
-  echo "bundle: ok $version $commit signed=\"$identity\" $app"
-fi
+signer=$(/usr/bin/codesign -dvv "$app" 2>&1 | sed -n 's/^Authority=//p')
+signer=${signer%%$'\n'*}
+if [ -n "$signer" ]; then signer="\"$signer\""; fi
+echo "bundle: ok $version $commit signed=${signer:-ad-hoc} $app"

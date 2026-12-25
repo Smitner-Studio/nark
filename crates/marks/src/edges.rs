@@ -318,7 +318,7 @@ fn caught(
 fn plane(rgba: &[u8], half: usize, value: impl Fn([i32; 3]) -> i32 + Sync) -> Vec<u8> {
     let mut plane = vec![0; rgba.len() / 4];
     let turn = |from: &[u8], to: &mut [u8]| {
-        for (p, out) in from.chunks_exact(4).zip(to) {
+        for (p, out) in from.as_chunks::<4>().0.iter().zip(to) {
             *out = value([p[0], p[1], p[2]].map(i32::from)) as u8;
         }
     };
@@ -346,8 +346,9 @@ const DARKER: u8 = 2;
 /// Where it gets lighter or darker from `before` to `after`.
 fn steps(before: &[u8], after: &[u8], out: &mut [u8]) {
     for ((a, b), out) in before.iter().zip(after).zip(out) {
-        *out = u8::from(b.saturating_sub(*a) >= STEP) * LIGHTER
-            | u8::from(a.saturating_sub(*b) >= STEP) * DARKER;
+        let lighter = u8::from(b.saturating_sub(*a) >= STEP) * LIGHTER;
+        let darker = u8::from(a.saturating_sub(*b) >= STEP) * DARKER;
+        *out = lighter | darker;
     }
 }
 

@@ -290,10 +290,16 @@ fn it_is_quick_enough() {
                 })
                 .collect();
             took.sort_by(f64::total_cmp);
-            (took[runs / 2], took[runs * 95 / 100])
+            (took[runs / 2], took[runs * 95 / 100], took[0])
         };
         let edges = Edges::find(&picture);
-        let found = time(20, &mut || drop(black_box(Edges::find(&picture))));
+        let found = time(5, &mut || drop(black_box(Edges::find(&picture))));
+        // One look at every byte, each after the one before: what this machine does with this build.
+        let look = time(5, &mut || {
+            let mixed =
+                |sum: u64, &byte: &u8| (sum ^ u64::from(byte)).wrapping_mul(0x100_0000_01B3);
+            black_box(picture.rgba().iter().fold(0xCBF2_9CE4_8422_2325, mixed));
+        });
         let mut at = 0.0;
         let caught = time(2000, &mut || {
             at = (at + 0.37) % 900.0;
@@ -310,8 +316,9 @@ fn it_is_quick_enough() {
             caught.0 * 1000.0,
             caught.1 * 1000.0,
         );
-        if !cfg!(debug_assertions) {
-            assert!(caught.0 < 0.05, "{caught:?}");
-        }
+        // The fastest of each, since a busy machine only ever adds. Without optimising it is about
+        // eleven looks, and with it fewer.
+        assert!(found.2 < 20.0 * look.2, "{found:?} for the edges, {look:?} for a look");
+        assert!(caught.0 < look.0 / 100_000.0, "{caught:?} for one step, {look:?} for a look");
     }
 }

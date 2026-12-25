@@ -16,7 +16,9 @@ mod log;
 mod look;
 mod motion;
 mod note;
+mod outside;
 mod paint;
+mod practice;
 mod scripts;
 mod selftest;
 mod sign;
@@ -35,8 +37,8 @@ fn main() -> ExitCode {
         ["--version"] => println!("{}", app::version()),
         // For the self-test alone, which wants to see that a hanging one is ended.
         ["--hang"] => selftest::hang(),
-        ["--film", _] => {
-            if let Err(wrong) = film::run(args[1].as_ref(), main) {
+        ["--film", scene, _] => {
+            if let Err(wrong) = film::run(scene, args[2].as_ref(), main) {
                 eprintln!("film: WRONG, {wrong}");
                 return ExitCode::FAILURE;
             }
@@ -54,7 +56,7 @@ fn main() -> ExitCode {
             };
         }
         _ => {
-            eprintln!("usage: nark [--version | --selftest FILE.png OUT/ | --film FILE.png]");
+            eprintln!("usage: nark [--version | --selftest FILE.png OUT/ | --film SCENE FILE.png]");
             return ExitCode::from(2);
         }
     }

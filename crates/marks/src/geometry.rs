@@ -119,9 +119,11 @@ impl Rect {
 
     /// From a point to the nearest place of it; 0 inside.
     pub fn distance(&self, p: Point) -> f32 {
-        let near =
-            point(p.x.clamp(self.x, self.x + self.width), p.y.clamp(self.y, self.y + self.height));
-        p.distance(near)
+        p.distance(self.nearest(p))
+    }
+
+    pub(crate) fn nearest(&self, p: Point) -> Point {
+        point(p.x.clamp(self.x, self.x + self.width), p.y.clamp(self.y, self.y + self.height))
     }
 }
 

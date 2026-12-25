@@ -3,11 +3,8 @@
 
 use crate::layer::hear;
 use flow::Input;
-use marks::Point;
+use marks::{CLICK, Point};
 use std::cell::Cell;
-
-/// A press that moves so far, in points, is a drag.
-const A_DRAG: f32 = 4.0;
 
 #[derive(Default)]
 pub struct Grip {
@@ -23,7 +20,7 @@ impl Grip {
 
     pub fn dragged(&self, at: Point, free: bool) {
         if let Some(from) = self.pressed.get()
-            && from.distance(at) >= A_DRAG
+            && from.distance(at) >= CLICK
         {
             self.pressed.set(None);
             self.drawing.set(true);
