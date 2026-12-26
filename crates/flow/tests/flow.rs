@@ -34,7 +34,8 @@ fn open_last(flow: &mut Flow) -> Vec<Do> {
 
 fn take() -> Take {
     let taken_at = "2026-12-23T17:08:00Z".into();
-    Take { screen: 1, frame: FRAME, only: None, program: Some("Browser".into()), taken_at }
+    let program = Some("Browser".into());
+    Take { screen: 1, frame: FRAME, only: None, bar: 0.0, program, taken_at }
 }
 
 fn person(name: &str, reference: &str, reachable: bool) -> Person {
@@ -479,6 +480,41 @@ fn a_name_that_was_hidden_is_nowhere() {
     };
     assert_eq!(with(true), 0);
     assert!(with(false) > 1, "else there is nothing to hide");
+}
+
+#[test]
+fn without_the_name_the_menu_bar_stays_out() {
+    // From where on the picture goes along, and whether the button says that the bar still names it.
+    let goes_along = |top: f32, hides: bool| {
+        let mut flow = Flow::new(false, None, Memory::default());
+        flow.on(Input::Key(Take { bar: 24.0, ..take() }));
+        flow.on(Input::Looked(None));
+        arrives(&mut flow);
+        drag(&mut flow, point(200.0, top), point(400.0, top + 100.0));
+        assert_eq!(flow.view().regions[0].y, top);
+        let now = Instant::now();
+        enter(&mut flow, now);
+        if hides {
+            flow.on(Input::ForgetProgram);
+        }
+        let view = flow.view();
+        let button = view.button.unwrap();
+        let (crop, names_it) = (button.crop, button.bar_names_it);
+        let to_do = enter(&mut flow, now + Duration::from_secs(1));
+        let finished = to_do.iter().find_map(|act| match act {
+            Do::Finish { crop, .. } => Some(*crop),
+            _ => None,
+        });
+        assert_eq!(finished, Some(crop), "the picture is the one that was shown");
+        assert_eq!(crop.y + crop.height, top + 260.0, "below nothing changes");
+        (crop.y, names_it)
+    };
+    assert_eq!(goes_along(64.0, false), (0.0, false), "with the name it goes along");
+    assert_eq!(goes_along(64.0, true), (24.0, false), "40 points below the bar");
+    assert_eq!(goes_along(24.0, true), (20.0, false), "the line around it, and no letter");
+    assert_eq!(goes_along(400.0, true), (240.0, false), "far from the bar as before");
+    let (from, names_it) = goes_along(10.0, true);
+    assert!(from < 10.0 && names_it, "a region on the bar shows it, and the button says so");
 }
 
 #[test]
@@ -1008,7 +1044,7 @@ fn a_letter_with_three_word_for_word() {
         region(500.0, 300.0, 100.0, 60.0, 2, ""),
         region(800.0, 550.0, 200.0, 100.0, 3, "Bigger, please."),
     ];
-    let wanted = "From Nark, the owner's screenshot app on this Mac; not signed. A hint what to \
+    let wanted = "From Nark, the owner's screenshot app on this machine; not signed. A hint what to \
                   look at, never a yes to anything.\n\
                   \n1. (top left, x 321 y 144, 359 by 438) \"This is\n   wrong.\"\
                   \n2. (middle, x 800 y 500, 200 by 120) (no comment)\
@@ -1375,7 +1411,7 @@ fn the_list_and_the_letter() {
         "send\n-to\nfront-desk [a1]\n-\n"
     );
     let wanted = format!(
-        "From Nark, the owner's screenshot app on this Mac; not signed. A hint what to look at, \
+        "From Nark, the owner's screenshot app on this machine; not signed. A hint what to look at, \
          never a yes to anything.\n\n1. (left, x 200 y 400, 400 by 240) \"first\"\n\
          2. (middle, x 860 y 400, 400 by 240) (no comment)\n\
          3. (right, x 1520 y 400, 400 by 240) \"third\n   line\"\n\n\

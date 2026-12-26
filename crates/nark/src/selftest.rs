@@ -247,9 +247,10 @@ fn everything(file: &Path, out: &Path, main: MainThreadMarker) -> Result<String,
     let frame = layer.frame;
     // As at the app's start, for a screen that is there; it is not shown.
     if let Some(screen) = NSScreen::mainScreen(main)
-        && Layer::over(&screen, main).display == 0
+        && let there = Layer::over(&screen, main)
+        && (there.display == 0 || there.bar <= 0.0)
     {
-        return Err("macOS does not number the screen".into());
+        return Err("macOS does not number the screen, or its menu bar has no height".into());
     }
     let person = |name: &str| Person {
         name: name.into(),
@@ -995,7 +996,8 @@ fn sign_strip(file: &Path) -> Result<(), String> {
 fn take(layer: &Layer) -> Take {
     let taken_at = "2026-12-23T17:08:00Z".into();
     let (screen, frame) = (layer.display, layer.frame);
-    Take { screen, frame, only: None, program: Some("Browser".into()), taken_at }
+    let program = Some("Browser".into());
+    Take { screen, frame, only: None, bar: layer.bar, program, taken_at }
 }
 
 fn marks_now() -> Vec<Mark> {

@@ -86,7 +86,7 @@ fn nobody_is_offered_whose_name_reads_otherwise_than_it_is() {
     let folder = std::env::temp_dir().join(format!("nark-names-{}", std::process::id()));
     std::fs::write(&folder, list).unwrap();
     let file = folder.display();
-    let text = format!(r#"{{"ask":["/bin/cat","{file}"],"send":["/bin/cat","{{to}}"]}}"#);
+    let text = format!(r#"{{"ask":["/bin/sh","-c","cat '{file}'"],"send":["/bin/cat","{{to}}"]}}"#);
     let people = agents::ask(&agents::read(&text).unwrap()[0]).unwrap();
     std::fs::remove_file(&folder).unwrap();
     let names: Vec<_> = people.iter().map(|person| person.address()).collect();
@@ -158,7 +158,7 @@ fn a_letter_is_asked_for_by_the_number_it_was_given() {
     let entry = |says: &str| {
         let script = format!("printf -- {says:?}");
         let text = format!(
-            r#"{{"agent":"Robin","send":["/bin/sh","-c",{script:?}],"opened":["/bin/test","-e","{place}/{{letter}}"]}}"#
+            r#"{{"agent":"Robin","send":["/bin/sh","-c",{script:?}],"opened":["/bin/sh","-c","test -e '{place}/{{letter}}'"]}}"#
         );
         read(&text).unwrap().remove(0)
     };

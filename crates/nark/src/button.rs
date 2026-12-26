@@ -5,8 +5,9 @@ use crate::grip::Grip;
 use crate::layer::{hear, is_free, place_of, show_large};
 use crate::look::{self, Face, color, font};
 use crate::paint::{area, cut, flat, grown, inside, plate, rect, round, wide, write};
-use flow::place::{BUTTON_HIGH, LINE_HIGH};
-use flow::{Input, Next};
+use flow::place::{self, BUTTON_HIGH, FIND, LINE_HIGH, NAME};
+use flow::{Input, Name, Next};
+use marks::{Rect, point};
 use objc2::rc::Retained;
 use objc2::runtime::NSObjectProtocol;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
@@ -18,25 +19,11 @@ use std::time::Instant;
 const HIGH: f64 = BUTTON_HIGH as f64;
 const LINE: f64 = LINE_HIGH as f64;
 const CORNER: f64 = 9.0;
-/// One name in the list, and the field above them.
-const NAME: f64 = 34.0;
-const FIND: f64 = 48.0;
-const BELOW_NAMES: f64 = 8.0;
-/// Between the names and the button, and to the edge of the screen.
-const APART: f64 = 8.0;
-const MOST_NAMES: usize = 12;
-
-struct Name {
-    /// Its place among all rows, as a click names it.
-    index: usize,
-    shown: String,
-    picked: bool,
-    open: bool,
-}
 
 struct Shown {
     next: Next,
     program: Option<String>,
+    bar_names_it: bool,
     can_choose: bool,
 }
 
@@ -115,6 +102,7 @@ impl ButtonView {
         *self.ivars().shown.borrow_mut() = Some(Shown {
             next: button.next.clone(),
             program: button.program.map(str::to_owned),
+            bar_names_it: button.bar_names_it,
             can_choose: button.can_choose && matches!(button.next, Next::Go(_)),
         });
         self.setNeedsDisplay(true);
@@ -151,7 +139,12 @@ impl ButtonView {
         let left = picture.origin.x + picture.size.width + 9.0;
         let Some(program) = &shown.program else {
             self.ivars().leave_out.set(NSRect::ZERO);
-            return write("This part goes along", left, middle, &small, look::LABEL);
+            let words = if shown.bar_names_it {
+                "The menu bar still names it"
+            } else {
+                "This part goes along"
+            };
+            return write(words, left, middle, &small, look::LABEL);
         };
         const OUT: &str = "Hide the name";
         let button = wide(OUT, &small) + 14.0;
@@ -241,10 +234,11 @@ define_class!(
         #[unsafe(method(mouseUp:))]
         fn mouse_up(&self, event: &NSEvent) {
             let at = self.convertPoint_fromView(event.locationInWindow(), None);
-            let row = ((at.y - FIND) / NAME).floor();
-            let names = self.ivars().names.borrow();
-            let index = (row >= 0.0).then(|| names.get(row as usize)).flatten().map(|n| n.index);
-            drop(names);
+            let size = self.bounds().size;
+            let (width, height) = (size.width as f32, size.height as f32);
+            let all = Rect { x: 0.0, y: 0.0, width, height };
+            let which = place::name_at(&all, point(at.x as f32, at.y as f32));
+            let index = which.and_then(|which| Some(self.ivars().names.borrow().get(which)?.index));
             index.into_iter().for_each(|index| hear(Input::Row(index)));
         }
 
@@ -254,23 +248,6 @@ define_class!(
         }
     }
 );
-
-/// What there is room for: the picked one is always in it, and "nobody" is always the last.
-fn names(list: &flow::List) -> Vec<Name> {
-    let rows = list.rows();
-    let people = rows.len() - 1;
-    let picked = rows.iter().position(|row| list.is_picked(row)).unwrap_or(people);
-    let room = MOST_NAMES - 1;
-    let first = picked.min(people.saturating_sub(1)).saturating_sub(room - 1);
-    let name = |index: usize| {
-        let (shown, open) = match rows[index] {
-            flow::Row::Person(person) => (list.name(person), person.reachable),
-            flow::Row::Nobody => (flow::COPY.to_owned(), true),
-        };
-        Name { index, shown, picked: index == picked, open }
-    };
-    (first..people).take(room).chain([people]).map(name).collect()
-}
 
 impl NamesView {
     pub fn new(main: MainThreadMarker) -> Retained<NamesView> {
@@ -300,14 +277,10 @@ impl NamesView {
         let Some((button, list)) = button.and_then(|b| Some((b, b.list?))) else {
             return self.setHidden(true);
         };
-        let names = names(list);
-        let high = FIND + NAME * names.len() as f64 + BELOW_NAMES;
-        let under = rect(button.place);
-        // Over the button, and under it where the button has gone far up.
-        let over = under.origin.y - APART - high;
-        let y = if over >= APART { over } else { under.origin.y + under.size.height + APART };
-        self.setFrame(area(under.origin.x, y.min(all.height - high), under.size.width, high));
-        self.finder().setFrame(area(14.0, 14.0, under.size.width - 28.0, 20.0));
+        let names = list.names();
+        let place = rect(place::names(&button.place, names.len(), all.height as f32));
+        self.setFrame(place);
+        self.finder().setFrame(area(14.0, 14.0, place.size.width - 28.0, 20.0));
         *self.ivars().names.borrow_mut() = names;
         self.setHidden(false);
         self.setNeedsDisplay(true);
@@ -316,15 +289,16 @@ impl NamesView {
     fn draw(&self) {
         let size = self.bounds().size;
         plate(self.bounds(), CORNER, look::PAGE, look::EDGE);
-        flat(area(1.0, FIND - 1.0, size.width - 2.0, 1.0), look::LINE);
+        let (find, high) = (f64::from(FIND), f64::from(NAME));
+        flat(area(1.0, find - 1.0, size.width - 2.0, 1.0), look::LINE);
         let (small, right) = (font(13.0, Face::Plain), size.width - 16.0);
         let Some(context) = NSGraphicsContext::currentContext() else { return };
         context.saveGraphicsState();
         NSBezierPath::bezierPathWithRect(grown(self.bounds(), -1.0)).addClip();
         for (i, name) in self.ivars().names.borrow().iter().enumerate() {
-            let top = FIND + NAME * i as f64;
+            let top = find + high * i as f64;
             if name.picked {
-                flat(area(0.0, top, size.width, NAME), look::LINE);
+                flat(area(0.0, top, size.width, high), look::LINE);
             }
             let (face, ink) = match (name.picked, name.open) {
                 (true, _) => (Face::Strong, look::HEAD),
@@ -332,7 +306,7 @@ impl NamesView {
                 _ => (Face::Plain, look::MUTED),
             };
             let note = if name.open { "" } else { "No pictures there yet" };
-            let (note_at, middle) = (right - wide(note, &small), top + NAME / 2.0);
+            let (note_at, middle) = (right - wide(note, &small), top + high / 2.0);
             write(note, note_at, middle, &small, look::MUTED);
             let letters = font(15.0, face);
             write(&cut(&name.shown, note_at - 24.0, &letters), 16.0, middle, &letters, ink);

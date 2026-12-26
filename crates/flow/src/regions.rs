@@ -7,6 +7,8 @@ use marks::{Frame, Mark, Rect};
 const AT_THE_END: f32 = 3.5;
 /// The dimming ends under the frame of a region, this far outside it.
 const UNDER_FRAME: f32 = 2.0;
+/// So much of the menu bar lies below its letters.
+const UNDER_LETTERS: f32 = 4.0;
 
 pub fn comment(mark: &Mark) -> Option<&str> {
     match mark {
@@ -35,6 +37,20 @@ pub fn is_whole(r: Rect, frame: &Frame) -> bool {
 pub fn around(marks: &[Mark], frame: &Frame) -> Option<Rect> {
     let any = marks.iter().any(|mark| comment(mark).is_some());
     any.then(|| marks::frame_of(marks, marks::MARGIN, frame))
+}
+
+/// Whether a region lies on the menu bar, which ends at `bar`.
+pub fn is_on_bar(marks: &[Mark], bar: f32) -> bool {
+    marks.iter().filter_map(place).any(|region| region.y < bar)
+}
+
+/// `around` without the menu bar, but for what the regions themselves cover of it. The line around
+/// one that begins right below it may lie on its last points, where no letter reaches.
+pub fn without_bar(around: Rect, marks: &[Mark], bar: f32, frame: &Frame) -> Rect {
+    let own = marks::frame_of(marks, 0.0, frame).y;
+    let own = if is_on_bar(marks, bar) { own } else { own.max(bar - UNDER_LETTERS) };
+    let top = around.y.max((bar.min(own) * frame.scale).ceil() / frame.scale);
+    Rect { y: top, height: around.y + around.height - top, ..around }
 }
 
 /// `r` grown by `by`, inside the picture and on whole pixels.

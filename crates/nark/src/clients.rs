@@ -9,13 +9,15 @@ use objc2_core_graphics::{
     CGWindowListCopyWindowInfo, CGWindowListOption, kCGNullWindowID, kCGWindowAlpha,
     kCGWindowBounds, kCGWindowLayer, kCGWindowOwnerName, kCGWindowOwnerPID,
 };
-use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString};
+use objc2_foundation::{NSArray, NSBundle, NSDictionary, NSNumber, NSString, NSURL};
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::ffi::c_void;
 use std::fs;
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const FIRST_LINE: &str = "never-with 1";
 /// Icons in the menu bar are windows too, but show nothing of the program's content. A panel that
@@ -34,6 +36,8 @@ pub struct Program {
 pub enum Sight {
     Clear,
     Seen(String),
+    /// A window of this one, and nobody can say what it belongs to.
+    Unknown(String),
     Unreadable,
 }
 
@@ -197,8 +201,68 @@ fn is_one_of(window: &Program, never: &[Program]) -> Option<String> {
     never.iter().find(same).map(|p| p.name.clone())
 }
 
+/// All programs that `path` lies in or is, from the outermost. A folder may only be called like one.
+fn programs_on(path: &str) -> impl Iterator<Item = &str> {
+    let ends = path.match_indices('/').map(|(end, _)| end).chain([path.len()]);
+    let is_program = |start: &&str| {
+        let says = Path::new(start).join("Contents/Info.plist");
+        start.to_lowercase().ends_with(".app") && says.try_exists().unwrap_or(true)
+    };
+    ends.map(|end| &path[..end]).filter(is_program)
+}
+
+/// None where it does not say who it is.
+fn program_at(app: &str) -> Option<Program> {
+    let id = NSBundle::bundleWithPath(&NSString::from_str(app))?.bundleIdentifier()?.to_string();
+    let name = Path::new(app).file_stem()?.to_string_lossy().into_owned();
+    Some(Program { id, name })
+}
+
+/// All that a process may be known as: what it is `itself`, at `own`, and the programs that its file
+/// lies in at `path`. A helper may have an id and a name that say nothing of the other. None where
+/// nobody says where it lies, or in what: then it may be one that must not be seen.
+fn whose(itself: Option<Program>, own: Option<&str>, path: Option<&str>) -> Option<Vec<Program>> {
+    let around = programs_on(path?).filter(|app| own != Some(*app)).map(program_at);
+    itself.into_iter().map(Some).chain(around).collect()
+}
+
+/// Where a process lies: its `file`, as the kernel knows it, also after a move. It knows none that was
+/// built anew meanwhile. Then what is `said` of it counts, but only where something is: it can be a
+/// mere name, or a place from before.
+fn place(file: Option<String>, said: [Option<&str>; 2]) -> Option<String> {
+    file.or_else(|| said.into_iter().flatten().find_map(there))
+}
+
+fn there(path: &str) -> Option<String> {
+    Some(fs::canonicalize(path).ok()?.to_string_lossy().into_owned())
+}
+
+unsafe extern "C" {
+    // libproc.h
+    fn proc_pidpath(pid: i32, buffer: *mut c_void, size: u32) -> i32;
+}
+
+fn file_of(pid: i32) -> Option<String> {
+    // The most it takes, PROC_PIDPATHINFO_MAXSIZE.
+    let mut path = [0_u8; 4096];
+    // SAFETY: it writes no more than the size it is told.
+    let long = unsafe { proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
+    let path = path.get(..usize::try_from(long).ok()?)?;
+    (!path.is_empty()).then(|| String::from_utf8_lossy(path).into_owned())
+}
+
+fn owner(pid: i32) -> Option<Vec<Program>> {
+    let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid);
+    let app = app.as_deref();
+    let path = |url: Option<Retained<NSURL>>| Some(url?.path()?.to_string());
+    let own = path(app.and_then(NSRunningApplication::bundleURL));
+    let file = path(app.and_then(NSRunningApplication::executableURL));
+    let place = place(file_of(pid), [own.as_deref(), file.as_deref()]);
+    whose(app.map(describe), own.as_deref().and_then(there).as_deref(), place.as_deref())
+}
+
 thread_local! {
-    static OWNERS: RefCell<HashMap<i64, Option<Program>>> = RefCell::default();
+    static OWNERS: RefCell<HashMap<i64, Vec<Program>>> = RefCell::default();
 }
 
 /// Forget who the processes are and ask again, while nobody is waiting: a number can be given to
@@ -250,25 +314,23 @@ pub fn look(never: &[Program]) -> Sight {
         };
         // Asking macOS about a process is the slow part, so what it said is kept. The name of the
         // window's owner is read anew every time and counts beside it.
-        let owner = OWNERS.with_borrow_mut(|owners| {
-            let ask = || {
-                let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid as i32);
-                app.map(|app| describe(&app))
-            };
-            owners.entry(pid).or_insert_with(ask).clone()
+        // What nobody could say is asked again at the next look.
+        let owner = OWNERS.with_borrow_mut(|owners| match owners.entry(pid) {
+            Entry::Occupied(known) => Some(known.get().clone()),
+            Entry::Vacant(new) => Some(new.insert(owner(pid as i32)?).clone()),
         });
         let name = name
             .and_then(|name| name.downcast::<NSString>().ok())
             .map(|name| name.to_string())
             .filter(|name| !name.is_empty());
-        if owner.is_none() && name.is_none() {
-            return Sight::Unreadable;
-        }
         let by_name = name.map(|name| Program { id: String::new(), name });
-        for program in owner.iter().chain(&by_name) {
+        for program in owner.iter().flatten().chain(&by_name) {
             if let Some(name) = is_one_of(program, never) {
                 return Sight::Seen(name);
             }
+        }
+        if owner.is_none() {
+            return by_name.map_or(Sight::Unreadable, |unknown| Sight::Unknown(unknown.name));
         }
     }
     Sight::Clear
@@ -345,5 +407,66 @@ mod tests {
         ] {
             assert!(!was_installed(path), "{path}");
         }
+    }
+
+    /// Built like 1Password 8, whose helper is called `2BUA8C4S2C.com.1password.browser-helper`.
+    #[test]
+    fn a_helper_is_the_program_it_lies_in() {
+        let folder = std::env::temp_dir().join(format!("nark-helper-{}", std::process::id()));
+        let (vault, bare) = (folder.join("Vault.app"), folder.join("Bare.app"));
+        fs::create_dir_all(vault.join("Contents")).unwrap();
+        fs::create_dir_all(bare.join("Contents")).unwrap();
+        fs::write(bare.join("Contents/Info.plist"), "no property list").unwrap();
+        let says = "<plist version=\"1.0\"><dict><key>CFBundleIdentifier</key>\
+                    <string>com.example.vault</string></dict></plist>";
+        fs::write(vault.join("Contents/Info.plist"), says).unwrap();
+
+        let program = |id: &str, name: &str| Program { id: id.into(), name: name.into() };
+        let never = [program("com.example.vault", "Vault 8")];
+        let small = || Some(program("TEAM.com.example.vault-helper", "Small Window"));
+        let at = |app: &Path, inside: &str| format!("{}/Contents/{inside}", app.display());
+        let is_seen = |all: Option<Vec<Program>>| {
+            all.map(|all| all.iter().any(|program| is_one_of(program, &never).is_some()))
+        };
+        let (app, file) = ("Library/LoginItems/Small.app", "Library/LoginItems/Small.app/small");
+        let own = at(&vault, app);
+        assert_eq!(is_seen(whose(small(), Some(&own), Some(&at(&vault, file)))), Some(true));
+        let tool = at(&vault, "MacOS/tool");
+        assert_eq!(is_seen(whose(None, None, Some(&tool))), Some(true), "it is no app");
+        // The one that is listed may lie in another itself, or in a folder that is only called so.
+        let outer = folder.join("Outer.app/Contents/MacOS");
+        fs::create_dir_all(&outer).unwrap();
+        fs::rename(&vault, outer.join("Vault.app")).unwrap();
+        let deep = at(&outer.join("Vault.app"), file);
+        assert_eq!(is_seen(whose(small(), Some(&own), Some(&deep))), Some(true), "and was moved");
+        // Whatever cannot be known may be one of them.
+        assert_eq!(whose(small(), Some(&own), None), None, "nobody says where it lies");
+        assert_eq!(whose(small(), None, Some(&at(&bare, file))), None, "nor in what");
+        // All others are not.
+        let other = || Some(program("com.example.other", "Other"));
+        // One without an id of its own is known by its name.
+        let itself = bare.to_str();
+        assert_eq!(
+            whose(other(), itself, Some(&at(&bare, "MacOS/other"))),
+            Some(vec![other().unwrap()])
+        );
+        let built = Some("/tmp/shop.app/built/other");
+        assert_eq!(whose(other(), None, built), Some(vec![other().unwrap()]));
+        let macos = "/System/Library/CoreServices/WindowServer";
+        assert_eq!(is_seen(whose(None, None, Some(macos))), Some(false));
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn it_is_known_where_this_process_lies() {
+        let me = std::env::current_exe().unwrap().canonicalize().unwrap();
+        assert_eq!(file_of(std::process::id() as i32).as_deref(), me.to_str());
+        assert_eq!(file_of(-1), None);
+        // The kernel's word comes first; a place that is said counts only where something is.
+        let (me, gone) = (me.to_str(), Some("/Applications/No such Vault.app"));
+        let kernel = || Some("/Vault.app/Contents/helper".to_owned());
+        assert_eq!(place(kernel(), [me, me]), kernel());
+        assert_eq!(place(None, [gone, Some("com.example.service")]), None);
+        assert_eq!(place(None, [gone, me]).as_deref(), me, "built anew at the same place");
     }
 }

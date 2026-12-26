@@ -33,6 +33,13 @@ pub const BUTTON: f32 = FIELD;
 pub const BUTTON_HIGH: f32 = 60.0;
 pub const LINE_HIGH: f32 = 32.0;
 
+/// One name in the list that opens over the button, and above them the field that looks for one.
+pub const NAME: f32 = 34.0;
+pub const FIND: f32 = 48.0;
+const BELOW_NAMES: f32 = 8.0;
+/// Between the names and the button, and to the edge of the screen.
+const APART: f32 = 8.0;
+
 /// A click where nothing is found makes a region of this size, and what is found may be no larger
 /// than this part of the screen: else it is hardly what the pointer means.
 const CLICKED: (f32, f32) = (160.0, 96.0);
@@ -47,6 +54,21 @@ pub fn clicked(found: Option<Rect>, at: Point, frame: &Frame) -> Rect {
         let y = (at.y - height / 2.0).clamp(0.0, frame.height() - height);
         Rect { x, y, width, height }
     })
+}
+
+/// The list with so many names on a screen of this height: over the button, and under it where the
+/// button has gone far up.
+pub fn names(button: &Rect, count: usize, screen: f32) -> Rect {
+    let height = FIND + NAME * count as f32 + BELOW_NAMES;
+    let over = button.y - APART - height;
+    let y = if over >= APART { over } else { button.y + button.height + APART };
+    Rect { y: y.min(screen - height), height, ..*button }
+}
+
+/// Which name of that list lies here, from 0. There may be none so far down.
+pub fn name_at(names: &Rect, at: Point) -> Option<usize> {
+    let row = ((at.y - names.y - FIND) / NAME).floor();
+    (names.contains(at) && row >= 0.0).then_some(row as usize)
 }
 
 pub fn meet(a: &Rect, b: &Rect) -> bool {

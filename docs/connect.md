@@ -13,7 +13,8 @@ this person's home folder.
 Look first:
 
 - **Do you run on this Mac?** An agent on another machine cannot be reached like this:
-  [what can be done then](tell-an-agent.md#another-machine-in-your-own-network).
+  [the guide](https://raw.githubusercontent.com/Smitner-Studio/nark/main/docs/tell-an-agent.md) says what can be
+  done then, under "Another machine in your own network".
 - **Is the folder `/Users/you/Library/Application Support/Nark` there?** If not, Nark is not on this Mac yet. Say
   so, and stop here.
 - **Is there an `agents.json` in it?** Then others are told already. Show it to them. It is never written over.
@@ -110,8 +111,10 @@ yours `Claude here`.
 ## 3. Listen, and try it
 
 Run `sh /Users/you/for-claude/wait.sh` **in the background**, in the way in which you are woken when a command
-ends. If you have no such way, say so: then [the other script](tell-an-agent.md#claude-code-in-the-background)
-is the better one, it starts a new Claude for each letter.
+ends. If you have no such way, say so: then the other script is the better one, it starts a new Claude
+for each letter. It stands in
+[the guide](https://raw.githubusercontent.com/Smitner-Studio/nark/main/docs/tell-an-agent.md), under "Claude Code,
+in the background".
 
 If it ends at once, read what it says: a letter may have been waiting for you. Its name begins with the day and
 the time. One from before you came may be settled long ago, so ask them about it.

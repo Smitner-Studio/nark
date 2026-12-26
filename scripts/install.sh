@@ -19,7 +19,7 @@ no() {
 }
 
 into=$(cd "${NARK_INTO:-/Applications}" 2> /dev/null && pwd -P) || no "there is no folder ${NARK_INTO:-/Applications}"
-[ -w "$into" ] || no "this account may not write to $into; NARK_INTO names another folder"
+[ -w "$into" ] || no "this account may not write to $into. Name a folder where it may, NARK_INTO=FOLDER scripts/install.sh, and open Nark from there yourself"
 place=$into/Nark.app
 beside=$into/.Nark.new
 spare=$into/.Nark.old

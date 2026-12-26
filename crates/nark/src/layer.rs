@@ -793,12 +793,26 @@ pub struct Layer {
     /// The number macOS gives the screen.
     pub display: u32,
     pub frame: Frame,
+    /// So far down does the menu bar go, or would, where it hides by itself.
+    pub bar: f32,
+}
+
+/// One that hides by itself says nothing of its height, and may be open when the key is pressed. None
+/// is higher than this, but for the one beside a notch.
+const HIDDEN_BAR: f64 = 31.0;
+/// And none is lower than this.
+const LOWEST_BAR: f64 = 20.0;
+
+fn bar_of(screen: &NSScreen) -> f32 {
+    let top = |place: NSRect| place.origin.y + place.size.height;
+    let there = (top(screen.frame()) - top(screen.visibleFrame())).max(screen.safeAreaInsets().top);
+    (if there >= LOWEST_BAR { there } else { HIDDEN_BAR }) as f32
 }
 
 impl Layer {
     pub fn over(screen: &NSScreen, main: MainThreadMarker) -> Layer {
         let layer = Layer::new(screen.frame(), screen.backingScaleFactor(), main);
-        Layer { display: number_of(screen), ..layer }
+        Layer { display: number_of(screen), bar: bar_of(screen), ..layer }
     }
 
     /// `place` is in the coordinates of the screens. The window is not shown.
@@ -847,7 +861,7 @@ impl Layer {
             height_px: px(place.size.height),
             scale: scale as f32,
         };
-        Layer { window, stage, display: 0, frame }
+        Layer { window, stage, display: 0, frame, bar: 0.0 }
     }
 
     /// Draw everything once, so that the first time is not the slow one.

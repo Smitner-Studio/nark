@@ -92,6 +92,7 @@ answers="$HOME/claude-answers.txt"
 PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 cd "$project" || exit 1
 command -v claude > /dev/null || { echo "claude is not found" >&2; exit 1; }
+touch "$answers" && chmod 600 "$answers"
 text=$(cat)
 printf '%s\n' "$text" |
   claude -p --restricted --tools Read,Grep,Glob --strict-mcp-config \
@@ -105,8 +106,8 @@ printf '%s\n' "$text" |
 }
 ```
 
-Its answer is added to `claude-answers.txt`. "Told" means that it was started, so if it fails, that
-stands there too.
+Its answer is added to `claude-answers.txt`, which only your account can read. "Told" means that it
+was started, so if it fails, that stands there too.
 
 The script gives Claude three tools to read with, in your project and beside the picture and nowhere
 else. Your settings files and MCP servers are left out; only a plugin of yours may still add something.

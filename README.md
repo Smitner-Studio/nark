@@ -10,7 +10,8 @@ your words, and the place they are about.
 
 <img src="docs/tell.gif" alt="A shop's order page. The pointer clicks the total, an orange frame closes round it, and a line is written: This sum is wrong, it should be 54.00. Enter, and the line flies into the number 1. The button at the lower right says Tell Robin. Enter again: the picture flies into the hat in the menu bar, and under the hat stands: Told Robin, and copied as picture." width="720">
 
-**One line connects your agent.** Paste it into the Claude Code session you are in:
+**One line connects your agent.** Once Nark is [on your Mac](#on-your-mac), paste it into the Claude Code session
+you are in:
 
 ```text
 Connect this session to Nark, so that what I mark on my screen reaches you here. How it goes: curl -fsSL https://raw.githubusercontent.com/Smitner-Studio/nark/main/docs/connect.md
@@ -65,8 +66,8 @@ writes no picture you copied to your disk. One you tell an agent lies there for
 ten minutes your last two stay in memory, with the whole screen behind them, so that "Open the Last One" can
 bring one back. They go at once when you lock the screen, but for one you had not finished. A picture holds the
 part of the screen around your marks, not the marked things alone. Under the comments stand the time and **the
-name of the program that was in front**; "Hide the name" by the button takes that name away, but not where macOS
-itself shows it: in the menu bar, if your marks reach up there.
+name of the program that was in front**; "Hide the name" by the button takes that name away, and the menu bar
+that says it with it, unless one of your marks lies on the bar itself. Then the button says so.
 
 This is what you paste:
 
@@ -75,18 +76,19 @@ This is what you paste:
 ## On your Mac
 
 You need [Rust](https://rustup.rs), 1.100 or newer, Apple's command line tools
-(`xcode-select --install`), and an account that may write to `/Applications`.
+(`xcode-select --install`), and an account that may write to `/Applications`: an administrator's may. Any other
+is told so only after the build, and how to go on.
 
 ```sh
 git clone https://github.com/Smitner-Studio/nark && cd nark
 scripts/setup.sh
 ```
 
-That builds Nark, puts it into `/Applications` and opens it. It went well if a line begins
-`install: ok, Nark`. Its window shows a small made-up page with a wrong sum. Press the three keys, click the
-sum and write: that is your first picture, before macOS is asked for anything. For your own screen it then needs
-your word: press "Let macOS ask", switch Nark on in System Settings, and press "Quit and open again". Its window
-then says "Nark is ready".
+That builds Nark, puts it into `/Applications` and opens it. The first time takes longest: cargo then also
+downloads the libraries Nark is built from. It went well if a line begins `install: ok, Nark`. Its window shows a
+small made-up page with a wrong sum. Press the three keys, click the sum and write: that is your first picture,
+before macOS is asked for anything. For your own screen it then needs your word: press "Let macOS ask", switch
+Nark on in System Settings, and press "Quit and open again". Its window then says "Nark is ready".
 
 It lives in the menu bar and does not start at login; add it to your login items if you want that. macOS asks
 for one permission, to record the screen: without it no app can take a picture of other windows. It stays with
@@ -97,14 +99,16 @@ not let Apple's own window choose the picture. Nark takes no sound.
 [How to update, and how to remove it](docs/updates.md).
 
 **Programs that must never be in a picture**, like a password manager, go on a list: "Never with
-These Programs…" in the menu. While a window of one of them is open on a screen, Nark takes no
-picture. The list is empty until you fill it, and it looks at windows: not at a web page inside a browser,
-nor at a notification or a small picture in the Dock.
+These Programs…" in the menu. While a window of one of them, or of a helper inside its app, is open on a
+screen, Nark takes no picture. The list is empty until you fill it, and it looks at windows: not at a web page
+inside a browser, nor at a notification or a small picture in the Dock.
 
 ## Tell your agent
 
 For Claude Code the one line at the top does it. For any other agent write two small files, and Enter hands it
-over by itself. The first says whom to tell and how. It is `~/Library/Application Support/Nark/agents.json`:
+over by itself. Both are plain text, with straight quotes. The first says whom to tell and how. It is
+`~/Library/Application Support/Nark/agents.json`; Finder hides that folder, and
+`open ~/Library/Application\ Support/Nark` shows it:
 
 ```json
 {
@@ -139,14 +143,15 @@ name itself.
    another program has it, "Take a Picture" in the menu does the same.
 2. **Mark it.** Click what you mean, or drag over it. A frame catches the edges near it; hold Option
    and it does not. Or just type: then it is about the whole screen.
-3. **Write.** There is room for 2,400 letters, or 80 lines. Enter closes the comment into its number, and
-   a click on the number opens it again. Command+Z takes back. While you are not writing, Backspace deletes
-   the mark under the pointer, or else the one you touched last.
+3. **Write.** There is room for 2,400 letters, or 80 lines. Shift+Enter begins a new line. Enter closes the
+   comment into its number, and a click on the number opens it again. Command+Z takes back. While you are not
+   writing, Backspace deletes the mark under the pointer, or else the one you touched last.
 4. **Enter again** does what the button at the lower right says: "Tell Robin", or "Copy as picture" while
    you have named nobody. Either way your screen is back, and you can paste one picture with your comments
    beside it, set large: a few of them can be read in a chat without a click.
-5. **Esc,** and you are out without a copy. "Open the Last One" in the menu brings the marks back,
-   for ten minutes.
+5. **Esc,** and you are out without a copy. Nark also leaves by itself, and does not say so: when another
+   program comes to the front, for instance, or ten minutes after the key. Either way "Open the Last One" in the
+   menu brings your marks and comments back, for ten minutes.
 
 Claude Code in a terminal takes a picture with **Control+V**.
 
@@ -156,8 +161,8 @@ Claude Code in a terminal takes a picture with **Control+V**.
 <summary>What stays on your disk</summary>
 
 `~/Library/Application Support/Nark` holds small files: your list of programs, how many pictures you made,
-whether macOS was asked, whether Nark is busy and whether it is hushed. The install script keeps the
-version before there too. `~/Library/Logs/Nark.log` holds how long things took. More is kept only if you
+whether macOS was asked, whether Nark is busy and whether you switched its "psst" off. The install script
+keeps the version before there too. `~/Library/Logs/Nark.log` holds how long things took. More is kept only if you
 [tell an agent](docs/tell-an-agent.md#what-is-kept).
 
 </details>

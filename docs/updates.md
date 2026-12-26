@@ -1,8 +1,11 @@
 # Update Nark, or remove it
 
+Nark does not look for a new version, so it cannot tell you of one, even if it mends a hole: update it now and then.
+
 In the Terminal, go to the folder you cloned (`cd nark`, if it lies in your home folder). Then `git pull`, and
 `scripts/setup.sh`. It changes nothing while Nark is up over the screen or a letter is on its way. Nark keeps
-the one version before, as `version-before` in `~/Library/Application Support/Nark`.
+the one version before, as `version-before` in `~/Library/Application Support/Nark`. If you put it elsewhere with
+`NARK_INTO`, write that before `scripts/setup.sh` each time.
 
 ## Go back to the version before
 
@@ -43,7 +46,7 @@ tccutil reset ScreenCapture studio.smitner.nark
 
 ## Remove it
 
-Quit it from the menu bar, then:
+Quit it from the menu bar, take it out of your login items if you put it there, then:
 
 ```sh
 tccutil reset ScreenCapture studio.smitner.nark

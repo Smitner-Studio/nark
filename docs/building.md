@@ -18,8 +18,8 @@ clippy and the tests of the other four; without a cargo it takes the one in `fla
 reads the app as well, for which `rustup target add aarch64-apple-darwin` is enough. That finds what does
 not fit together. Whether it works, only a Mac can say.
 
-`task film` lets the built app draw its two short films, each as a GIF and an MP4, into `target/film`; it
-needs ffmpeg. `write.gif` is the front page's `docs/tell.gif`, and `hover.gif` its `docs/hover.gif`. Their page,
+`task film`, with [Task](https://taskfile.dev), lets the built app draw its two short films, each as a GIF and
+an MP4, into `target/film`; it needs ffmpeg. `write.gif` is the front page's `docs/tell.gif`, and `hover.gif` its `docs/hover.gif`. Their page,
 `crates/nark/test/shop.png`, is drawn by the example `proof` of `crates/marks`.
 
 - `crates/marks` draws the marks and finds the edges.

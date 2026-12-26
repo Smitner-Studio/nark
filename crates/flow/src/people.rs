@@ -1,11 +1,26 @@
 //! The list of those who could be told, over the button.
 
+use crate::COPY;
 use agents::Person;
+
+/// So many names are shown at once.
+const MOST_NAMES: usize = 12;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Row<'a> {
     Person(&'a Person),
     Nobody,
+}
+
+/// A row that is shown.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Name {
+    /// Its place among all rows, as a click names it.
+    pub index: usize,
+    pub shown: String,
+    pub picked: bool,
+    /// It can be taken.
+    pub open: bool,
 }
 
 /// The rows to choose from. The last one is always "nobody".
@@ -56,6 +71,23 @@ impl List {
         };
         let people = self.people.iter().filter(fits).map(Row::Person);
         people.chain([Row::Nobody]).collect()
+    }
+
+    /// What there is room for: the picked one is always in it, and "nobody" is always the last.
+    pub fn names(&self) -> Vec<Name> {
+        let rows = self.rows();
+        let people = rows.len() - 1;
+        let picked = rows.iter().position(|row| self.is_picked(row)).unwrap_or(people);
+        let room = MOST_NAMES - 1;
+        let first = picked.min(people.saturating_sub(1)).saturating_sub(room - 1);
+        let name = |index: usize| {
+            let (shown, open) = match rows[index] {
+                Row::Person(person) => (self.name(person), person.reachable),
+                Row::Nobody => (COPY.to_owned(), true),
+            };
+            Name { index, shown, picked: index == picked, open }
+        };
+        (first..people).take(room).chain([people]).map(name).collect()
     }
 
     pub fn is_picked(&self, row: &Row) -> bool {

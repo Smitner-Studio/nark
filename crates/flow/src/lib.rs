@@ -17,7 +17,7 @@ mod told;
 
 pub use files::{MARKED, Memory, Store};
 pub use letter::{MEDIA_TYPE, data, letter, when};
-pub use people::{List, Row};
+pub use people::{List, Name, Row};
 pub use told::next_look;
 
 use agents::{Answer, Person};
@@ -48,6 +48,8 @@ pub struct Take {
     /// For a practice: the one part of the screen that is a picture. No region leaves it, all of it
     /// goes along, nobody is told of it, and it is not kept.
     pub only: Option<Rect>,
+    /// So far down does the menu bar go, which names the program in front. 0 where there is none.
+    pub bar: f32,
     /// The program in front, by its name only.
     pub program: Option<String>,
     /// The moment of the key, as ISO 8601 with the offset.
@@ -284,6 +286,8 @@ pub struct Button<'a> {
     /// What goes along beside the comments: this part of the picture, and the program in front.
     pub crop: Rect,
     pub program: Option<&'a str>,
+    /// The name is hidden, but a region lies on the menu bar, which goes along with it.
+    pub bar_names_it: bool,
     /// Whether there is anybody to choose from, and the names while the owner is choosing.
     pub can_choose: bool,
     pub list: Option<&'a List>,
@@ -402,7 +406,14 @@ impl Flow {
         Flow {
             state: State::Waiting,
             looks: None,
-            take: Take { screen: 0, frame, only: None, program: None, taken_at: String::new() },
+            take: Take {
+                screen: 0,
+                frame,
+                only: None,
+                bar: 0.0,
+                program: None,
+                taken_at: String::new(),
+            },
             board: Board::new(frame),
             picture: false,
             hurry: false,
@@ -566,10 +577,17 @@ impl Flow {
         Some(Note { index, text, written: self.writing, place })
     }
 
-    /// What goes along, once there is a region.
+    /// What goes along, once there is a region. Without the name of the program, the menu bar that
+    /// says it stays out as well.
     fn crop(&self) -> Option<Rect> {
         let around = regions::around(self.marks(), self.frame())?;
-        Some(self.take.only.unwrap_or(around))
+        Some(match self.take {
+            Take { only: Some(only), .. } => only,
+            Take { program: None, bar, .. } => {
+                regions::without_bar(around, self.marks(), bar, self.frame())
+            }
+            _ => around,
+        })
     }
 
     fn may_send(&self) -> bool {
@@ -603,6 +621,9 @@ impl Flow {
             next: self.next(),
             crop: self.crop()?,
             program: self.take.program.as_deref(),
+            bar_names_it: self.take.program.is_none()
+                && self.take.only.is_none()
+                && regions::is_on_bar(self.marks(), self.take.bar),
             can_choose: self.may_send(),
             list: (self.state == State::Choosing).then_some(&self.list),
         })

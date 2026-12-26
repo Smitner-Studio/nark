@@ -788,6 +788,7 @@ impl App {
             screen: layer.display,
             frame: layer.frame,
             only: None,
+            bar: layer.bar,
             program: program
                 .and_then(|p| p.localizedName())
                 .map(|name| seen::seen_in_a_line(&name.to_string())),
@@ -858,7 +859,8 @@ impl App {
             width: (right.min(frame.width()) - left).max(0.0),
             height: (bottom.min(frame.height()) - top).max(0.0),
         };
-        let take = Take { screen, frame, only: Some(only), program: None, taken_at: time_now() };
+        let taken_at = time_now();
+        let take = Take { screen, frame, only: Some(only), bar: 0.0, program: None, taken_at };
         self.feed(Input::Key(take));
     }
 
@@ -1679,6 +1681,13 @@ fn why_not(never: &[Program]) -> Option<String> {
         Sight::Clear => None,
         Sight::Seen(name) => {
             Some(format!("No picture: {name} can be seen. Hide it or close its window first."))
+        }
+        Sight::Unknown(name) => {
+            // The words of another program.
+            let name: String = seen::seen_in_a_line(&name).chars().take(40).collect();
+            Some(format!(
+                "No picture: macOS does not say what {name} belongs to, so it might be one of yours."
+            ))
         }
         Sight::Unreadable => Some(
             "No picture: macOS did not say which programs can be seen, so one of yours might be."

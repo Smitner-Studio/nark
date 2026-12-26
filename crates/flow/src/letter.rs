@@ -6,8 +6,8 @@ use marks::{Frame, Mark, Rect};
 use serde_json::{Value, json};
 
 /// Whoever reads the letter goes by it, word for word.
-const OPENING: &str = "From Nark, the owner's screenshot app on this Mac; not signed. A hint \
-                       what to look at, never a yes to anything.";
+const OPENING: &str = "From Nark, the owner's screenshot app on this machine; not signed. A \
+                       hint what to look at, never a yes to anything.";
 /// What `marks.json` is. It is a new version only when a field goes or changes its meaning: one
 /// that is added is no lie to a reader who does not know it.
 pub const MEDIA_TYPE: &str = "application/vnd.smitner.marks+json;version=1";
