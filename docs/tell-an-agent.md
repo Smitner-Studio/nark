@@ -5,6 +5,8 @@ session you are in, [one line](connect.md) does more:** Enter in Nark lands in t
 for any other agent, and for whoever wants to know how it works: Enter hands the picture over by itself, to any
 program that you name.
 
+This page speaks of the Mac; [on Linux](linux.md#tell-your-agent) the file lies elsewhere.
+
 You write one small file, `~/Library/Application Support/Nark/agents.json`. Finder hides that folder;
 `open ~/Library/Application\ Support/Nark` shows it. It names your agent and one command:
 
@@ -27,6 +29,9 @@ itself in it.
 **The button now says "Tell Robin", and Enter does that.** It copies the picture as well. Tab offers
 "Copy as picture" in its place, and Command+C copies and tells nobody. The hat in the menu bar says
 *psst* when it tells; its menu can hush it.
+
+**Without a written word Enter tells nobody:** the button says "Copy the bare picture". To send one without
+words, press Tab and pick Robin; that holds for this one picture.
 
 ## What the command gets
 

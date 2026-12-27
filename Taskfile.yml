@@ -28,6 +28,36 @@ tasks:
     cmds:
       - '"{{.ROOT_DIR}}/target/debug/nark" --selftest "{{.ROOT_DIR}}/crates/nark/test/page.png" "{{.ROOT_DIR}}/target/selftest"'
 
+  still:
+    desc: "Linux: build the layer for Wayland (crates/wayland) and photograph it on a desk without a monitor, into out/still; needs only Nix, and its last line is `still: ok ...` or `still: RED ...` - task still"
+    platforms: [linux]
+    cmds:
+      - '"{{.ROOT_DIR}}/crates/wayland/still.sh"'
+
+  hand:
+    desc: "Linux: build the layer for Wayland and work it with a mouse and a keyboard on a desk without a monitor, and check the picture and the data it writes, into out/hand; needs only Nix, and its last line is `hand: ok ...` or `hand: RED ...` - task hand"
+    platforms: [linux]
+    cmds:
+      - '"{{.ROOT_DIR}}/crates/wayland/hand.sh"'
+
+  package:
+    desc: "Linux: build nark-linux as the package that a person with Nix starts with one line, and see that it runs by itself; needs only Nix, and its last line is `package: ok ...` or `package: RED ...` - task package"
+    platforms: [linux]
+    cmds:
+      - '"{{.ROOT_DIR}}/crates/wayland/package.sh"'
+
+  whole:
+    desc: "Linux: from the screen to the clipboard, as a key of the desk would start it, on a desk without a monitor: takes the picture, clicks, writes, and pastes what comes of it, into out/whole; needs only Nix, and its last line is `whole: ok ...` or `whole: RED ...` - task whole"
+    platforms: [linux]
+    cmds:
+      - '"{{.ROOT_DIR}}/crates/wayland/whole.sh"'
+
+  spans:
+    desc: "Linux: how long a person waits for nark-linux, the median and the worst of 30, on a desk without a monitor, into out/spans; needs only Nix, and its last line is `spans: ok ...` or `spans: RED ...` - task spans [NARK_GPU=1] [-- shown=100 copied=200]"
+    platforms: [linux]
+    cmds:
+      - '"{{.ROOT_DIR}}/crates/wayland/spans.sh" {{.CLI_ARGS}}'
+
   film:
     desc: "macOS: draw the two short films of the built app, each as a GIF and an MP4, into target/film; opens nothing, builds nothing, needs ffmpeg - task film SCENES=write"
     platforms: [darwin]

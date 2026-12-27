@@ -485,12 +485,13 @@ fn a_name_that_was_hidden_is_nowhere() {
 #[test]
 fn without_the_name_the_menu_bar_stays_out() {
     // From where on the picture goes along, and whether the button says that the bar still names it.
-    let goes_along = |top: f32, hides: bool| {
+    let with = |words: &str, top: f32, hides: bool| {
         let mut flow = Flow::new(false, None, Memory::default());
         flow.on(Input::Key(Take { bar: 24.0, ..take() }));
         flow.on(Input::Looked(None));
         arrives(&mut flow);
         drag(&mut flow, point(200.0, top), point(400.0, top + 100.0));
+        flow.on(Input::Text(words.into()));
         assert_eq!(flow.view().regions[0].y, top);
         let now = Instant::now();
         enter(&mut flow, now);
@@ -506,15 +507,20 @@ fn without_the_name_the_menu_bar_stays_out() {
             _ => None,
         });
         assert_eq!(finished, Some(crop), "the picture is the one that was shown");
-        assert_eq!(crop.y + crop.height, top + 260.0, "below nothing changes");
+        let room = if words.is_empty() { 0.0 } else { 160.0 };
+        assert_eq!(crop.y + crop.height, top + 100.0 + room, "below nothing changes");
         (crop.y, names_it)
     };
+    let goes_along = |top, hides| with("this", top, hides);
     assert_eq!(goes_along(64.0, false), (0.0, false), "with the name it goes along");
     assert_eq!(goes_along(64.0, true), (24.0, false), "40 points below the bar");
     assert_eq!(goes_along(24.0, true), (20.0, false), "the line around it, and no letter");
     assert_eq!(goes_along(400.0, true), (240.0, false), "far from the bar as before");
     let (from, names_it) = goes_along(10.0, true);
     assert!(from < 10.0 && names_it, "a region on the bar shows it, and the button says so");
+    for (top, names_it) in [(24.0, false), (400.0, false), (10.0, true)] {
+        assert_eq!(with("", top, true), (top, names_it), "a bare one is just what was marked");
+    }
 }
 
 #[test]
@@ -542,7 +548,14 @@ fn every_way_out_leaves() {
 
         let mut flow = with_three(true);
         arrives(&mut flow);
-        assert!(flow.on(out.clone()).iter().any(|d| matches!(d, Do::Leave { kept: Some(_) })));
+        let to_do = flow.on(out.clone());
+        assert!(to_do.iter().any(|d| matches!(d, Do::Leave { kept: Some(_) })));
+        let says = to_do.iter().any(|d| matches!(d, Do::Say(_)));
+        assert_eq!(
+            says,
+            matches!(out, Input::LostKeyboard),
+            "only who did not mean to leave is told"
+        );
         assert!(flow.last().is_some());
         assert_eq!(flow.state(), &State::Waiting);
     }
@@ -1074,6 +1087,7 @@ fn the_first_contact_is_offered_while_nobody_was_told() {
     key(&mut flow);
     arrives(&mut flow);
     drag(&mut flow, point(100.0, 100.0), point(300.0, 200.0));
+    flow.on(Input::Text("this".into()));
     let now = Instant::now();
     enter(&mut flow, now);
     assert_eq!(next(&flow), Next::Go("Tell front-desk".into()));
@@ -1229,6 +1243,7 @@ fn somebody_of_the_same_name_on_another_list_is_somebody_else() {
         key(&mut flow);
         arrives(&mut flow);
         drag(&mut flow, point(100.0, 100.0), point(300.0, 200.0));
+        flow.on(Input::Text("this".into()));
         flow
     };
     let mut early = after_a_start();
@@ -1288,6 +1303,7 @@ fn in_the_place_of_a_lost_choice_nobody_else_is_offered() {
     key(&mut flow);
     arrives(&mut flow);
     drag(&mut flow, point(100.0, 100.0), point(300.0, 200.0));
+    flow.on(Input::Text("this".into()));
     enter(&mut flow, now + Duration::from_secs(3));
     assert_eq!(next(&flow), Next::Go("Tell bert".into()), "told last");
     look_for(&mut flow, "anna");
@@ -1313,6 +1329,7 @@ fn a_new_list_never_names_somebody_under_the_finger() {
     let mut flow = Flow::new(true, None, memory.memory().clone());
     key(&mut flow);
     drag(&mut flow, point(100.0, 100.0), point(300.0, 200.0));
+    flow.on(Input::Text("this".into()));
     enter(&mut flow, now);
     let nobody = Next::Go("Copy as picture".into());
     flow.on(there(vec![person("anna", "1a", true)]));
@@ -1544,4 +1561,89 @@ fn a_click_that_closes_the_names_makes_no_region() {
     let nowhere = point(1000.0, 800.0);
     drag(&mut flow, nowhere, nowhere);
     assert_eq!((flow.marks().len(), flow.state()), (3, &State::Open));
+}
+
+/// Anna was told last, and a part of the screen is marked again, with no word on it.
+fn wordless_after_anna(now: Instant) -> Flow {
+    let mut flow = with_three(true);
+    arrives(&mut flow);
+    flow.on(there(vec![person("anna", "1a", true)]));
+    enter(&mut flow, now);
+    look_for(&mut flow, "anna");
+    enter(&mut flow, now + Duration::from_secs(1));
+    let to_do = enter(&mut flow, now + Duration::from_secs(2));
+    flow.on(sent(sent_to(&to_do, "anna"), Answer::Taken));
+    key(&mut flow);
+    arrives(&mut flow);
+    drag(&mut flow, point(700.0, 500.0), point(900.0, 620.0));
+    flow
+}
+
+const MARKED: Rect = Rect { x: 700.0, y: 500.0, width: 200.0, height: 120.0 };
+
+#[test]
+fn without_a_word_the_bare_part_is_copied_and_nobody_is_told() {
+    let now = Instant::now();
+    let mut flow = wordless_after_anna(now);
+    flow.on(Input::Text(" \n".into()));
+    enter(&mut flow, now + Duration::from_secs(3));
+    let button = flow.view().button.expect("the button stands");
+    assert_eq!((button.next, button.crop), (Next::Go("Copy the bare picture".into()), MARKED));
+    let to_do = enter(&mut flow, now + Duration::from_secs(4));
+    let [Do::Finish { crop, marks }, Do::Leave { kept: Some(_) }] = &to_do[..] else {
+        panic!("{to_do:?}")
+    };
+    assert_eq!((*crop, &marks[..]), (MARKED, &[][..]), "just that part, and nothing drawn on it");
+    open_last(&mut flow);
+    assert_eq!(flow.view().regions, [MARKED], "what was marked is still there to go on with");
+}
+
+#[test]
+fn several_without_a_word_are_copied_as_the_box_around_them() {
+    let now = Instant::now();
+    let mut flow = wordless_after_anna(now);
+    drag(&mut flow, point(1000.0, 700.0), point(1100.0, 800.0));
+    enter(&mut flow, now + Duration::from_secs(3));
+    let all = Rect { width: 400.0, height: 300.0, ..MARKED };
+    let to_do = enter(&mut flow, now + Duration::from_secs(4));
+    assert!(matches!(&to_do[..], [Do::Finish { crop, .. }, Do::Leave { .. }] if *crop == all));
+}
+
+#[test]
+fn without_a_word_only_who_was_chosen_for_this_picture_is_told() {
+    let now = Instant::now();
+    let mut flow = wordless_after_anna(now);
+    enter(&mut flow, now + Duration::from_secs(3));
+    flow.on(Input::Else { back: false });
+    assert_eq!(rows(&flow), ["anna <", "nobody"], "who was told last is one Enter away");
+    flow.on(Input::Escape);
+    assert_eq!(next(&flow), Next::Go("Copy the bare picture".into()), "a look is no word for it");
+    flow.on(Input::Else { back: false });
+    enter(&mut flow, now + Duration::from_secs(4));
+    assert_eq!(next(&flow), Next::Go("Tell anna".into()));
+    sent_to(&enter(&mut flow, now + Duration::from_secs(5)), "anna");
+
+    key(&mut flow);
+    arrives(&mut flow);
+    drag(&mut flow, point(700.0, 500.0), point(900.0, 620.0));
+    enter(&mut flow, now + Duration::from_secs(6));
+    let to_do = enter(&mut flow, now + Duration::from_secs(7));
+    assert!(
+        matches!(to_do[..], [Do::Finish { .. }, Do::Leave { .. }]),
+        "not for the next: {to_do:?}"
+    );
+}
+
+#[test]
+fn one_written_word_and_all_is_as_ever() {
+    let now = Instant::now();
+    let mut flow = wordless_after_anna(now);
+    flow.on(Input::Text("wrong".into()));
+    enter(&mut flow, now + Duration::from_secs(3));
+    assert_eq!(next(&flow), Next::Go("Tell anna".into()));
+    let to_do = enter(&mut flow, now + Duration::from_secs(4));
+    sent_to(&to_do, "anna");
+    let [Do::Finish { crop, marks }, ..] = &to_do[..] else { panic!("{to_do:?}") };
+    assert_eq!(marks.len(), 1);
+    assert!(crop.x < MARKED.x && crop.y < MARKED.y, "with some room around: {crop:?}");
 }

@@ -1,0 +1,54 @@
+[package]
+name = "wayland"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# A workspace of its own: GPUI stays out of the lock and the build of whoever is on a Mac.
+[workspace]
+
+# What a key of the desk is bound to.
+[[bin]]
+name = "nark-linux"
+path = "src/main.rs"
+
+[dependencies]
+agents = { path = "../agents" }
+flow = { path = "../flow" }
+marks = { path = "../marks" }
+gpui = { version = "=0.3.0", default-features = false, features = ["wayland", "font-kit"] }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["wayland"] }
+# The letters of the comments that Inter lacks. GPUI writes with it on the layer.
+cosmic-text = "0.19"
+# GPUI takes its pictures as frames of this crate, and it reads the PNG as well.
+image = { version = "0.25", default-features = false, features = ["png"] }
+# The hour on the picture is that of the person's clock; std knows only UTC. GPUI has it, too.
+jiff = "0.2"
+# What `flow` says of a picture as data.
+serde_json = "1"
+# The desktop portal, which takes the picture of the screen and knows whether a person wants less
+# motion, and the name of the file it gives.
+# GPUI has both.
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "screenshot", "settings"] }
+url = "2"
+# The desk's own notices, which that one speaks to the desk with as well.
+zbus = { version = "5", default-features = false, features = ["async-io"] }
+# What the layer waits with for the key that ends it. Both of them have it.
+async-io = "2"
+# What a person takes for one letter, and for one word. GPUI has it, too.
+unicode-segmentation = "1"
+# What GPUI calls the screens.
+uuid = { version = "1", default-features = false, features = ["v5"] }
+# What the desk says about itself. GPUI is built with these.
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
+
+# What the desk without a monitor lacks: a mouse, in examples/pointer.rs. With what is there already
+# examples/mute.rs is a keyboard without letters, examples/portal.rs plays the portal, and examples/notices.rs the one who shows notices.
+[dev-dependencies]
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"

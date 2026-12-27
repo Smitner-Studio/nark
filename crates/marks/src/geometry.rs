@@ -176,12 +176,14 @@ impl Frame {
             .map(|v| (v * self.scale).round() as usize)
     }
 
-    /// `rect` grown to whole pixels, so that no pixel is only partly covered.
+    /// `rect` grown to whole pixels, so that no pixel is only partly covered. What an `f32` cannot say
+    /// exactly, as 126 pixels at a scale of 1.25, still ends where it was meant to.
     pub(crate) fn cover(&self, rect: Rect) -> Rect {
+        const NOISE: f64 = 0.01;
         let scale = f64::from(self.scale);
         let span = |start: f32, length: f32, limit: u32| {
-            let from = (f64::from(start) * scale).floor();
-            let to = ((f64::from(start) + f64::from(length)) * scale).ceil();
+            let from = (f64::from(start) * scale + NOISE).floor();
+            let to = ((f64::from(start) + f64::from(length)) * scale - NOISE).ceil();
             let limit = f64::from(limit);
             let (from, to) = (from.clamp(0.0, limit), to.clamp(0.0, limit));
             ((from / scale) as f32, ((to - from) / scale) as f32)

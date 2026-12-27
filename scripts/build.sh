@@ -52,7 +52,7 @@ if [ -n "${NARK_JOBS:-}" ]; then
 fi
 
 export CARGO_TARGET_DIR="$root/target" CARGO_INCREMENTAL=0
-export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_OPT_LEVEL=1
+export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_OPT_LEVEL=3
 "${run[@]}"
 if [ -n "$app" ]; then
   if [ -n "$(find "$root/crates" "$root/Cargo.toml" "$root/Cargo.lock" -type f -newer "$began" | head -n 1)" ]; then

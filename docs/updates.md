@@ -1,5 +1,7 @@
 # Update Nark, or remove it
 
+On the Mac. For Linux see [its own page](linux.md).
+
 Nark does not look for a new version, so it cannot tell you of one, even if it mends a hole: update it now and then.
 
 In the Terminal, go to the folder you cloned (`cd nark`, if it lies in your home folder). Then `git pull`, and

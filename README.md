@@ -5,7 +5,7 @@
 **Point at it. Write one line. Your agent has it.**
 
 "The number is wrong." "Which one?" Nobody has to ask that any more. Click the thing in any program on your
-Mac and write what about it. Enter closes your line into a number. Enter again, and your agent has the picture,
+screen and write what about it. Enter closes your line into a number. Enter again, and your agent has the picture,
 your words, and the place they are about.
 
 <img src="docs/tell.gif" alt="A shop's order page. The pointer clicks the total, an orange frame closes round it, and a line is written: This sum is wrong, it should be 54.00. Enter, and the line flies into the number 1. The button at the lower right says Tell Robin. Enter again: the picture flies into the hat in the menu bar, and under the hat stands: Told Robin, and copied as picture." width="720">
@@ -46,7 +46,9 @@ Changed your mind? Esc, and nobody has heard a thing.
 <img src="docs/hover.gif" alt="The shop's order page with three orange frames and the numbers 1, 2 and 3. The pointer goes from one number to the next, and each time the comment of that number opens beside it and closes again: This sum is wrong, it should be 54.00. Make this button bigger. Add a photo here." width="720">
 
 **What it runs on.** A Mac with macOS 14 or later. Tried by us on one Mac only: Apple silicon, macOS 27.
-[Tell us](https://github.com/Smitner-Studio/nark/issues) if it does not run on yours. Linux comes later.
+[Tell us](https://github.com/Smitner-Studio/nark/issues) if it does not run on yours. **On Linux** there is a
+beginning, for Wayland, tried on one PC with Hyprland: [how to get it, and what it cannot do yet](docs/linux.md).
+All below is about the Mac.
 
 <img src="docs/under-construction.gif" alt="Under construction: between hazard stripes, a little spy with a yellow hard hat on top of the hat it already has draws an orange frame around the crooked last letter, gives it the number 1 and goes &quot;psst&quot;. The letter hops into line, and tilts again as soon as nobody looks." width="468">
 
@@ -148,10 +150,11 @@ name itself.
    writing, Backspace deletes the mark under the pointer, or else the one you touched last.
 4. **Enter again** does what the button at the lower right says: "Tell Robin", or "Copy as picture" while
    you have named nobody. Either way your screen is back, and you can paste one picture with your comments
-   beside it, set large: a few of them can be read in a chat without a click.
-5. **Esc,** and you are out without a copy. Nark also leaves by itself, and does not say so: when another
-   program comes to the front, for instance, or ten minutes after the key. Either way "Open the Last One" in the
-   menu brings your marks and comments back, for ten minutes.
+   beside it, set large: a few of them can be read in a chat without a click. **Write nothing,** and the button
+   says "Copy the bare picture": you get just what you marked, with nothing drawn on it, and nobody is told.
+5. **Esc,** and you are out without a copy. Nark also leaves by itself, and says so under its hat: when
+   another program comes to the front, for instance, or ten minutes after the key. Either way "Open the Last
+   One" in the menu brings your marks and comments back, for ten minutes.
 
 Claude Code in a terminal takes a picture with **Control+V**.
 

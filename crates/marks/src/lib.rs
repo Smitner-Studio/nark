@@ -19,10 +19,10 @@ mod text;
 
 pub use column::Origin;
 pub use geometry::{Frame, Point, Rect, point};
-pub use letters::{Canvas, Inter, Letters, Line, name};
+pub use letters::{Canvas, INTER, Inter, Letters, Line, name};
 pub use look::{ACCENT, INK, PAPER, RING};
 pub use render::{Picture, render, render_png};
-pub use shape::{Shape, frame_of, shapes, shapes_on_screen};
+pub use shape::{Shape, bare_frame_of, frame_of, shapes, shapes_on_screen};
 pub use text::{Weight, lines_outlines, text_outlines};
 
 /// A press that moves less than this, in points, is a click.

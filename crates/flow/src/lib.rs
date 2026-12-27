@@ -12,12 +12,14 @@ pub mod motion;
 mod people;
 pub mod place;
 mod regions;
+mod spans;
 pub mod tell;
 mod told;
 
 pub use files::{MARKED, Memory, Store};
 pub use letter::{MEDIA_TYPE, data, letter, when};
 pub use people::{List, Name, Row};
+pub use spans::span;
 pub use told::next_look;
 
 use agents::{Answer, Person};
@@ -327,6 +329,8 @@ enum Way {
 
 /// What the button does where nobody is told: the choice for people, and the only one without agents.
 pub const COPY: &str = "Copy as picture";
+/// The same where nobody has written a word.
+pub const COPY_BARE: &str = "Copy the bare picture";
 /// What to do where a letter cannot leave this Mac.
 pub const ANOTHER_MACHINE: &str = "https://github.com/Smitner-Studio/nark/blob/main/docs/tell-an-agent.md#another-machine-in-your-own-network";
 /// So far, in points, the pointer may slip off what it shows.
@@ -577,10 +581,33 @@ impl Flow {
         Some(Note { index, text, written: self.writing, place })
     }
 
+    /// Whether the picture is wanted for itself: no word is written, so nothing is drawn on it, nothing
+    /// stands around what was marked, and nobody is told of it by Enter alone. In a practice it is the
+    /// marks that are looked at.
+    fn is_bare(&self) -> bool {
+        self.take.only.is_none() && regions::are_wordless(self.marks())
+    }
+
+    /// What a picture of this moment would show, as long as it is wanted for itself: to be copied before
+    /// anybody says that they are done. None while the hand is still at it.
+    pub fn bare(&self) -> Option<Rect> {
+        self.crop().filter(|_| self.is_bare() && self.press.is_none())
+    }
+
+    /// Who is told by the next Enter. Without a word it is only somebody whom the owner has named for
+    /// this picture.
+    fn told_next(&self) -> Option<&Person> {
+        self.to.as_ref().filter(|_| self.chosen || !self.is_bare())
+    }
+
     /// What goes along, once there is a region. Without the name of the program, the menu bar that
     /// says it stays out as well.
     fn crop(&self) -> Option<Rect> {
-        let around = regions::around(self.marks(), self.frame())?;
+        let around = if self.is_bare() {
+            marks::bare_frame_of(self.marks(), self.frame())?
+        } else {
+            regions::around(self.marks(), self.frame())?
+        };
         Some(match self.take {
             Take { only: Some(only), .. } => only,
             Take { program: None, bar, .. } => {
@@ -648,8 +675,9 @@ impl Flow {
             }),
             _ if self.hurry => Next::Wait("The picture is coming".into()),
             (_, Some(index)) if self.writing => Next::First(format!("Done with {}", index + 1)),
-            _ => Next::Go(match &self.to {
+            _ => Next::Go(match self.told_next() {
                 Some(person) => format!("Tell {}", person.name_among(&self.people)),
+                None if self.is_bare() => COPY_BARE.into(),
                 None => COPY.into(),
             }),
         }
@@ -1251,8 +1279,9 @@ impl Flow {
         }
         let marks = self.marks().to_vec();
         let (text, data) = (letter(&marks, crop, self.frame()), data(&self.take, &marks, crop));
-        let mut to_do = vec![Do::Finish { crop, marks }];
-        if let Some(to) = self.to.clone() {
+        let drawn = if self.is_bare() { Vec::new() } else { marks };
+        let mut to_do = vec![Do::Finish { crop, marks: drawn }];
+        if let Some(to) = self.told_next().cloned() {
             let picture = self.picture_number;
             self.sending.push((picture, to.clone(), false));
             // Whatever is said by itself from now on would be taken for a word about this one.
@@ -1382,7 +1411,7 @@ impl Flow {
         }
     }
 
-    /// The layer goes; regions stay for "Open the last one".
+    /// The layer goes; regions stay for "Open the last one". Whoever did not mean to leave hears it.
     fn leave(&mut self, unfinished: bool) -> Vec<Do> {
         self.board.cancel();
         self.rest();
@@ -1400,6 +1429,10 @@ impl Flow {
             let oldest = self.kept.iter().position(|kept| !on_its_way(kept)).unwrap_or(0);
             self.kept.remove(oldest);
         }
-        vec![Do::Leave { kept: Some(picture) }]
+        let mut to_do = vec![Do::Leave { kept: Some(picture) }];
+        if unfinished {
+            to_do.push(Do::Say("Put aside, nothing is lost: Open the Last One.".into()));
+        }
+        to_do
     }
 }

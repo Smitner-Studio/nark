@@ -7,6 +7,9 @@ use crate::geometry::{Frame, Point};
 use crate::render::bands;
 use crate::text::{is_there, line_width, run, wrap};
 
+/// Its plain face, for whoever else writes with it.
+pub const INTER: &[u8] = crate::text::PLAIN;
+
 /// Where a line is drawn: RGBA without holes, rows from the top.
 pub struct Canvas<'a> {
     pub frame: Frame,
@@ -39,6 +42,13 @@ pub struct Inter;
 struct Row {
     text: String,
     size: f32,
+}
+
+impl Inter {
+    /// Whether it has every letter of `text`.
+    pub fn has(text: &str) -> bool {
+        text.chars().all(is_there)
+    }
 }
 
 impl Letters for Inter {

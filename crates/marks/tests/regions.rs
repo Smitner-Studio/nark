@@ -1,6 +1,6 @@
 use marks::{
     ACCENT, Board, Frame, INK, MARGIN, Mark, Origin, Part, Picture, Point, Rect, Shape, TOLERANCE,
-    frame_of, point, render, shapes, shapes_on_screen,
+    bare_frame_of, frame_of, point, render, shapes, shapes_on_screen,
 };
 
 const FRAME: Frame = Frame { width_px: 1312, height_px: 688, scale: 1.0 };
@@ -253,4 +253,38 @@ fn the_crop_is_a_part_of_the_whole_and_cuts_no_mark() {
     assert_eq!(frame_of(board.marks(), MARGIN, &FRAME), FRAME.bounds());
     region(&mut board, rect(600.0, 300.0, 100.0, 50.0), "");
     assert_eq!(frame_of(board.marks(), MARGIN, &FRAME), rect(440.0, 140.0, 420.0, 370.0));
+}
+
+#[test]
+fn a_bare_crop_is_the_marked_pixels_and_no_other() {
+    for scale in [1.0, 1.25, 1.5, 2.0] {
+        let frame = Frame { width_px: 3840, height_px: 2160, scale };
+        let of_pixels = |[x, y, w, h]: [f32; 4]| rect(x / scale, y / scale, w / scale, h / scale);
+        for at in (0..700).map(|i| i as f32) {
+            let mut board = Board::new(frame);
+            region(&mut board, of_pixels([at + 3.0, at + 7.0, 126.0, 87.0]), "");
+            region(&mut board, of_pixels([at + 203.0, at + 107.0, 51.0, 33.0]), "");
+            let crop = bare_frame_of(board.marks(), &frame).unwrap();
+            let pixels = [crop.x, crop.y, crop.width, crop.height].map(|v| (v * scale).round());
+            assert_eq!(pixels, [at + 3.0, at + 7.0, 251.0, 133.0], "at a scale of {scale}");
+        }
+    }
+    assert_eq!(bare_frame_of(&[], &FRAME), None);
+}
+
+#[test]
+fn a_bare_picture_holds_what_was_there() {
+    let rgba = (0..500 * 400_u32).flat_map(|i| [i as u8, (i / 500) as u8, 90, 255]);
+    let picture = Picture::new(500, 400, 1.25, rgba.collect()).unwrap();
+    let mut board = Board::new(*picture.frame());
+    region(&mut board, rect(126.0 / 1.25, 51.0 / 1.25, 63.0 / 1.25, 87.0 / 1.25), "");
+    let crop = bare_frame_of(board.marks(), picture.frame()).unwrap();
+    let origin = Origin { when: Some("Today"), program: Some("Browser") };
+    let (width, height, pixels) =
+        decoded(&marks::render_png(&picture, &[], crop, &origin, &marks::Inter));
+    assert_eq!((width, height), (63, 87), "no column, no margin");
+    for (y, line) in pixels.chunks_exact(width * 4).enumerate() {
+        let from = ((51 + y) * 500 + 126) * 4;
+        assert!(line == &picture.rgba()[from..from + width * 4], "row {y}");
+    }
 }

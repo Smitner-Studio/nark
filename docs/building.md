@@ -40,3 +40,10 @@ an MP4, into `target/film`; it needs ffmpeg. `write.gif` is the front page's `do
   - Drawing is in `look.rs`, `paint.rs`, `letters.rs` and `sign.rs`; the self-test in `selftest.rs`,
     `walk.rs` and `scripts.rs`. It is part of the app on purpose: only the signed app has the hardened
     runtime, so only there does it prove anything about it.
+- `crates/wayland` is the beginning of Nark on Linux, with a workspace of its own: `nark-linux` takes a
+  picture of the screen through the desktop portal, puts the layer over it, and leaves the finished
+  picture on the clipboard. If `~/.config/nark/agents.json` names an agent, that one gets the letter,
+  and notices of the desk say when it was told and when it has read it. It needs `wl-copy` of
+  wl-clipboard and is meant for a key of the desk; `task package` builds it as a package for Nix.
+  `task still` photographs the layer, `task hand` works it, and `task whole` goes from the screen to the
+  clipboard, all on a desk without a monitor; they need Linux and Nix.

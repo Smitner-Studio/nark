@@ -110,6 +110,13 @@ pub fn frame_of(marks: &[Mark], margin: f32, frame: &Frame) -> Rect {
     Rect::around(corners).map_or(frame.bounds(), |rect| frame.cover(rect))
 }
 
+/// The box around all regions, on whole pixels, for a picture on which nothing is drawn: no room around
+/// them, for no outline or number needs any. None without regions.
+pub fn bare_frame_of(marks: &[Mark], frame: &Frame) -> Option<Rect> {
+    let corners = regions(marks).flat_map(|(_, rect, _)| rect.corners());
+    Rect::around(corners).map(|rect| frame.cover(rect))
+}
+
 /// Blocks lie under the other marks, so that a number stays readable beside hidden text.
 pub(crate) fn paint_order(marks: &[Mark]) -> impl DoubleEndedIterator<Item = (usize, &Mark)> {
     let hides = |mark: &Mark| matches!(mark, Mark::Hide { .. });

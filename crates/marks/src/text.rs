@@ -5,7 +5,8 @@ use crate::geometry::{Point, Rect, point};
 use std::sync::LazyLock;
 use ttf_parser::{Face, OutlineBuilder};
 
-static REGULAR: LazyLock<Face> = LazyLock::new(|| face(include_bytes!("../font/inter-400.ttf")));
+pub(crate) const PLAIN: &[u8] = include_bytes!("../font/inter-400.ttf");
+static REGULAR: LazyLock<Face> = LazyLock::new(|| face(PLAIN));
 static SEMI_BOLD: LazyLock<Face> = LazyLock::new(|| face(include_bytes!("../font/inter-600.ttf")));
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

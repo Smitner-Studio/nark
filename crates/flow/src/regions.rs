@@ -39,6 +39,11 @@ pub fn around(marks: &[Mark], frame: &Frame) -> Option<Rect> {
     any.then(|| marks::frame_of(marks, marks::MARGIN, frame))
 }
 
+/// Whether nobody has written a word on any of them.
+pub fn are_wordless(marks: &[Mark]) -> bool {
+    marks.iter().filter_map(comment).all(|text| text.trim().is_empty())
+}
+
 /// Whether a region lies on the menu bar, which ends at `bar`.
 pub fn is_on_bar(marks: &[Mark], bar: f32) -> bool {
     marks.iter().filter_map(place).any(|region| region.y < bar)
